@@ -1,0 +1,4 @@
+__pycache__/
+*.py[cod]
+/pideck/offline/
+/pideck/release-manifest.json

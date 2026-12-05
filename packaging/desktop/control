@@ -1,0 +1,11 @@
+Package: pideck-desktop
+Version: 1.7.0-2
+Architecture: all
+Maintainer: PiDeck project <noreply@github.com>
+Depends: python3 (>= 3.10), python3-tk, podman | docker.io | docker-ce, xdg-utils
+Section: admin
+Priority: optional
+Homepage: https://github.com/Naya-Kami/Pi-Deck
+Description: Local PiDeck dashboard for Linux desktops
+ Start PiDeck from the applications menu and manage local containers
+ in a browser. Application images are downloaded when needed.
