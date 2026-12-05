@@ -1,0 +1,44 @@
+name: Build PiDeck offline ZIP
+
+on:
+  push:
+    tags:
+      - v1.8.0
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Fetch the release inputs
+        shell: bash
+        run: |
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/crane.tgz" https://github.com/google/go-containerregistry/releases/download/v0.20.6/go-containerregistry_Linux_x86_64.tar.gz
+          echo "c1d593d01551f2c9a3df5ca0a0be4385a839bd9b86d4a76e18d7b17d16559127  $RUNNER_TEMP/crane.tgz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/crane.tgz" -C "$RUNNER_TEMP" crane
+          if ! command -v dpkg-scanpackages; then
+            sudo apt-get update
+            sudo apt-get install -y dpkg-dev
+          fi
+          python3 tools/cache_release_assets.py --crane "$RUNNER_TEMP/crane" --output "$RUNNER_TEMP/assets"
+      - name: Package and verify
+        shell: bash
+        run: |
+          python3 tools/package_release.py --profile offline --assets "$RUNNER_TEMP/assets" --output "$RUNNER_TEMP/pideck-rpi-offline.zip"
+          python3 -m zipfile -e "$RUNNER_TEMP/pideck-rpi-offline.zip" "$RUNNER_TEMP/pi-test"
+          bash "$RUNNER_TEMP/pi-test/install-pideck.sh" --check
+          python3 "$RUNNER_TEMP/pi-test/pideck/tests/test_delivery.py"
+      - name: Publish the verified ZIPs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
+          Raspberry Pi OS 64-bit（Trixie）用のオフライン ZIP に Docker、Avahi、Nginx、Tailscale、Uptime Kuma が入っています。使い方は ZIP 内の README を開いてください。
+          EOF
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "PiDeck $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" \
+            "$RUNNER_TEMP/pideck-rpi-offline.zip" pideck-rpi-server.zip
