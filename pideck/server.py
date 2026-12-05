@@ -333,11 +333,12 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                 zip_bytes = self.rfile.read(length)
                 if path == "/api/sites/deploy-zip":
                     qs = parse_qs(parsed.query)
-                    name = (qs.get("name", ["my-site"])[0] or "my-site").strip()
+                    name = qs.get("name", [""])[0].strip() or None
                     port_str = qs.get("port", [""])[0].strip()
                     port_val = int(port_str) if port_str else None
                     disp = (qs.get("display_name", [""])[0] or "").strip() or None
-                    res = self.server.runtime.deploy_site_zip(name=name, zip_bytes=zip_bytes, port=port_val, display_name=disp)
+                    res = self.server.runtime.deploy_site_zip(name=name, zip_bytes=zip_bytes, port=port_val,
+                                                              display_name=disp, request_id=qs.get("request_id", [None])[0])
                     self._send_json({"ok": True, **res}, status=201)
                 else:
                     app_name = unquote(path[len("/api/apps/") : -len("/upload-zip")]).strip("/")
@@ -439,6 +440,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                     display_name=body.get("display_name"),
                     static_html=body.get("static_html"),
                     tailscale_exit_node=body.get("tailscale_exit_node"),
+                    auto_port=body.get("auto_port") is True,
                 )
                 self._send_json({"ok": True, "app": installed}, status=201)
                 return

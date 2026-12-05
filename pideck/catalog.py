@@ -24,6 +24,7 @@ TRUSTED_REGISTRIES = (
 APP_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "nginx",
+        "setup_hint": "起動後に「ページを開く」を押すと、最初の Web ページが表示されます。ホームの「ZIP で更新」で自分のサイトに差し替えられます。",
         "name": "Nginx Web Server",
         "category": "web",
         "category_label": "Webサーバー",
@@ -43,10 +44,11 @@ APP_CATALOG: List[Dict[str, Any]] = [
         "network_mode": "bridge",
         "arm64_verified": True,
         "editable_web_sub": "html",
-        "notes": "データフォルダ内の html/index.html はPiDeckのブラウザ画面から直接編集できます。",
+        "notes": "ホームの「ZIP で更新」からサイトのファイルをまとめて差し替えられます。",
     },
     {
         "id": "caddy",
+        "setup_hint": "この本体で Web サイトを公開します。起動したら「ページを開く」で表示を確認できます。",
         "name": "Caddy Web Server",
         "category": "web",
         "category_label": "Webサーバー",
@@ -74,6 +76,7 @@ APP_CATALOG: List[Dict[str, Any]] = [
     },
     {
         "id": "nginx-proxy-manager",
+        "setup_hint": "複数のサイトにそれぞれのアドレスを割り当てます。起動後に管理画面を開いて、接続先を登録してください。",
         "name": "Nginx Proxy Manager",
         "category": "web",
         "category_label": "Webサーバー",
@@ -100,6 +103,7 @@ APP_CATALOG: List[Dict[str, Any]] = [
     },
     {
         "id": "tailscale",
+        "setup_hint": "自宅の機器をつなぐためのアプリです。起動後、「VPN・Tailscale」からアカウントにログインしてください。",
         "name": "Tailscale",
         "category": "vpn",
         "category_label": "VPN・リモート",
@@ -131,6 +135,7 @@ APP_CATALOG: List[Dict[str, Any]] = [
     },
     {
         "id": "wg-easy",
+        "setup_hint": "スマホを自宅のネットワークに接続できます。自宅の接続先を確認してください。外出先から使うには、ルーターで UDP 51820 番の転送も設定します。",
         "name": "WireGuard Easy",
         "category": "vpn",
         "category_label": "VPN・リモート",
@@ -164,6 +169,7 @@ APP_CATALOG: List[Dict[str, Any]] = [
     },
     {
         "id": "adguard-home",
+        "setup_hint": "自宅で広告や追跡用の通信を減らすアプリです。起動したら「ページを開く」で初回設定に進んでください。",
         "name": "AdGuard Home",
         "category": "network",
         "category_label": "ネットワーク",
@@ -193,6 +199,7 @@ APP_CATALOG: List[Dict[str, Any]] = [
     },
     {
         "id": "uptime-kuma",
+        "setup_hint": "サイトが開けるかを定期的に確認します。起動後に管理画面を開き、確認したいサイトを登録してください。",
         "name": "Uptime Kuma",
         "category": "monitor",
         "category_label": "監視・運用",
@@ -215,6 +222,7 @@ APP_CATALOG: List[Dict[str, Any]] = [
     },
     {
         "id": "nextcloud",
+        "setup_hint": "ファイルを保存・共有できます。初回は管理画面を開いて、管理者アカウントを作成してください。",
         "name": "Nextcloud",
         "category": "cloud",
         "category_label": "クラウド・メディア",
@@ -237,6 +245,7 @@ APP_CATALOG: List[Dict[str, Any]] = [
     },
     {
         "id": "jellyfin",
+        "setup_hint": "自分の動画や音楽をまとめて再生できます。起動したら管理画面でアカウントとライブラリを設定してください。",
         "name": "Jellyfin",
         "category": "cloud",
         "category_label": "クラウド・メディア",

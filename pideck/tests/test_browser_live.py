@@ -110,42 +110,68 @@ class LiveBrowserTest(unittest.TestCase):
         expect(page.locator("#logTerminal")).to_contain_text("GET /")
         page.keyboard.press("Escape")
 
+        # Pick a file from the browsing computer. PiDeck receives its contents over HTTP.
+        nav("home")
+        page.set_viewport_size({"width": 375, "height": 812})
+        home_upload = page.locator('#view-home [data-zip-drop]')
+        expect(home_upload).to_be_visible()
+        link = page.get_by_role("link", name="サイトを開く")
+        with tempfile.TemporaryDirectory() as local:
+            source = Path(local) / "今週のお知らせ.zip"
+            source.write_bytes(site_zip("news/index.htm", "first version")["buffer"])
+            with page.expect_file_chooser() as chooser:
+                home_upload.click()
+            chooser.value.set_files(source)
+            expect(page.locator("#zipSiteName")).to_be_hidden()
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            page.get_by_role("button", name="公開する", exact=True).click()
+            expect(link).to_be_visible(timeout=20000)
+            auto_url = link.get_attribute("href")
+            auto_port = urlsplit(auto_url).port
+            self.assertEqual("first version", read_page(auto_port))
+            page.keyboard.press("Escape")
+
+            card = page.locator("#homeAppsGrid .app-card").filter(has_text="今週のお知らせ")
+            update = card.get_by_role("button", name="ZIP で更新")
+            source.write_bytes(site_zip("style.css", "body {}")["buffer"])
+            with page.expect_file_chooser() as chooser:
+                update.click()
+            chooser.value.set_files(source)
+            page.get_by_role("button", name="差し替えて更新").click()
+            expect(page.locator("#zipFeedback")).to_contain_text("index.html")
+            self.assertEqual("first version", read_page(auto_port))
+
+            source.write_bytes(site_zip("index.html", "second version")["buffer"])
+            with page.expect_file_chooser() as chooser:
+                page.get_by_role("button", name="選び直す").click()
+            chooser.value.set_files(source)
+            page.get_by_role("button", name="差し替えて更新").click()
+            expect(link).to_have_attribute("href", auto_url, timeout=20000)
+            self.assertEqual("second version", read_page(auto_port))
+            page.keyboard.press("Escape")
+
+            # New uploads of the same file create distinct sites.
+            with page.expect_file_chooser() as chooser:
+                home_upload.click()
+            chooser.value.set_files(source)
+            page.get_by_role("button", name="公開する", exact=True).click()
+            expect(link).to_be_visible(timeout=20000)
+            self.assertNotEqual(link.get_attribute("href"), auto_url)
+            page.keyboard.press("Escape")
+
+        page.set_viewport_size({"width": 1280, "height": 800})
         nav("web")
         with page.expect_file_chooser() as chooser:
-            action("trigger-zip-deploy").filter(has_text="ZIPからサイト公開").click()
-        chooser.value.set_files(site_zip("index.htm", "published from browser"))
+            page.locator('#view-web [data-zip-drop]').click()
+        chooser.value.set_files(site_zip("index.html", "published with custom settings"))
+        page.locator("#zipForm summary").click()
         page.locator("#zipSiteName").fill(site_name.removeprefix("site-"))
         page.locator("#zipSitePort").fill(str(web_port))
-        action("submit-zip-deploy").click()
-        update = page.locator(f'#webAppsGrid [data-action="trigger-zip-update"][data-app="{site_name}"]')
-        expect(update).to_be_visible(timeout=20000)
-        self.assertEqual("published from browser", read_page(web_port))
-        with page.expect_file_chooser() as chooser:
-            update.click()
-        chooser.value.set_files(site_zip("index.html", "updated from browser"))
-        expect(page.locator("#toastStack")).to_contain_text("を更新しました")
-        self.assertEqual("updated from browser", read_page(web_port))
-
-        page.locator('[data-action="compose-page"]:visible').click()
-        title, body = page.locator("#pageTitleInput"), page.locator("#pageBodyInput")
-        title.fill("PiDeck Browser Page")
-        body.fill("最初の案内")
-        page.get_by_role("button", name="ページを公開", exact=True).click()
-        link = page.get_by_role("link", name="ページを開く")
+        page.get_by_role("button", name="公開する", exact=True).click()
         expect(link).to_be_visible(timeout=20000)
-        plain_port = urlsplit(link.get_attribute("href")).port
-        self.assertIn("最初の案内", read_page(plain_port))
+        self.assertEqual(web_port, urlsplit(link.get_attribute("href")).port)
+        self.assertEqual("published with custom settings", read_page(web_port))
         page.keyboard.press("Escape")
-        card = page.locator("#webAppsGrid .app-card").filter(has_text="PiDeck Browser Page")
-        card.get_by_role("button", name="ページを編集").click()
-        expect(body).to_have_value("最初の案内")
-        body.fill("新しい案内")
-        page.get_by_role("button", name="変更を保存").click()
-        expect(link).to_be_visible(timeout=20000)
-        self.assertEqual(plain_port, urlsplit(link.get_attribute("href")).port)
-        self.assertIn("新しい案内", read_page(plain_port))
-        page.keyboard.press("Escape")
-
         nav("settings")
         action("check-readiness").click()
         expect(page.locator("#readinessResults")).to_contain_text("配布ファイル")

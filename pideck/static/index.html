@@ -125,51 +125,18 @@
   .cc-label { font-size: 12px; color: var(--text-secondary); font-weight: 600; }
   .cc-val { font-size: 15px; font-weight: 700; margin-top: 2px; }
 
-  /* macOS Floating Glass Dock */
-  .mac-dock-wrap {
-    position: fixed;
-    left: 260px; right: 0; bottom: 16px;
-    display: flex; justify-content: center;
-    pointer-events: none;
-    z-index: 30;
-  }
-  .mac-dock {
-    pointer-events: auto;
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 8px 12px;
-    border-radius: 22px;
-    background: var(--bg-elevated);
-    backdrop-filter: blur(28px) saturate(200%);
-    -webkit-backdrop-filter: blur(28px) saturate(200%);
-    border: 1px solid var(--border-strong);
-    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.16);
-  }
-  .dock-btn {
-    position: relative;
-    width: 44px; height: 44px; border-radius: 13px;
-    border: none; cursor: pointer; color: #fff;
-    display: grid; place-items: center;
-    transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
-  }
-  .dock-btn svg { width: 21px; height: 21px; }
-  .dock-btn:hover { transform: translateY(-6px) scale(1.12); box-shadow: 0 10px 20px rgba(0, 0, 0, 0.22); }
-  .dock-btn::after {
-    content: "";
-    position: absolute; bottom: -6px; left: 50%; transform: translateX(-50%);
-    width: 5px; height: 5px; border-radius: 50%;
-    background: var(--text); opacity: 0; transition: opacity 0.15s ease;
-  }
-  .dock-btn.active::after { opacity: 0.85; }
-  .dock-sep { width: 1px; height: 28px; background: var(--border-strong); margin: 0 2px; }
-
+  .mobile-nav { display: none; }
   @media (max-width: 960px) { .cc-grid { grid-template-columns: 1fr; } }
   @media (max-width: 768px) {
-    .mac-dock-wrap { left: 0; bottom: 10px; }
-    .mac-dock { gap: 5px; padding: 7px 9px 11px; max-width: calc(100vw - 16px); overflow-x: auto; }
-    .dock-btn { width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0; }
+    .shell:not(.hidden) ~ .mobile-nav {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+      position: fixed; inset: auto 0 0; z-index: 16; padding: 5px 8px max(5px, env(safe-area-inset-bottom));
+      background: var(--bg-card); border-top: 1px solid var(--border-strong);
+    }
+    .dock-btn { display: grid; place-content: center; justify-items: center; gap: 3px; min-height: 48px;
+                border: 0; border-radius: 9px; background: transparent; color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer; }
+    .dock-btn.active { color: var(--text); background: var(--sidebar-active); font-weight: 700; }
     .dock-btn svg { width: 18px; height: 18px; }
-    .dock-sep { height: 22px; margin: 0 1px; }
     .topbar { padding: 12px 14px; gap: 8px; }
     .page-title { font-size: 17px; overflow: hidden; text-overflow: ellipsis; }
     .topbar-actions { gap: 6px; flex-shrink: 0; }
@@ -415,9 +382,6 @@
     border: 1px solid var(--border-strong); background: var(--bg-input); color: var(--text);
     font-family: var(--font); font-size: 14px; outline: none; transition: border-color 0.15s ease;
   }
-  .page-preview { margin-top: .75rem; padding: 1.5rem; border-top: 5px solid #28665c; background: white; color: #222e36; overflow-wrap: anywhere; }
-  .page-preview h2 { margin: 0 0 1rem; }
-  .page-preview p { margin: 0; white-space: pre-wrap; line-height: 1.85; }
   .input:focus, .textarea:focus { border-color: var(--blue); }
   .textarea { font-family: var(--mono); font-size: 12.5px; min-height: 150px; resize: vertical; }
   .port-warn { font-size: 12px; color: var(--red); margin-top: 5px; font-weight: 600; }
@@ -474,8 +438,8 @@
     .steps-grid { grid-template-columns: 1fr; }
   }
   @media (max-width: 768px) {
-    .sidebar { position: fixed; left: -280px; transition: left 0.22s ease; }
-    .sidebar.open { left: 0; }
+    .sidebar { visibility: hidden; position: fixed; left: -280px; transition: left 0.22s ease; }
+    .sidebar.open { left: 0; visibility: visible; }
     .drawer-backdrop.open { display: block; }
     .menu-btn { display: grid; }
     .topbar { padding: 14px 16px; }
@@ -486,7 +450,31 @@
   }
   @media (max-width: 480px) { .metrics-grid { grid-template-columns: 1fr; } }
 
-  .zip-dropzone {
+  .home-tasks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .task-card {
+    display: flex; align-items: center; gap: 16px; min-width: 0; text-align: left;
+    padding: clamp(18px, 3vw, 32px); border: 1px solid var(--border-strong); border-radius: var(--radius-card);
+    background: var(--bg-card); color: var(--text); font: inherit; cursor: pointer;
+  }
+  .task-card:hover { box-shadow: var(--shadow-md); }
+  .task-upload { background: #174d54; color: #fff; }
+  .task-card strong, .task-card small { display: block; }
+  .task-card strong { font-size: clamp(17px, 2.1vw, 24px); }
+  .task-card small { font-size: 13px; line-height: 1.6; margin-top: 5px; }
+  .task-icon { display: grid; place-items: center; flex: 0 0 44px; height: 44px;
+               background: var(--bg-input); border-radius: 12px; font-size: 26px; }
+  .task-upload .task-icon { background: #31666c; }
+  button:disabled { opacity: .6; cursor: default; }
+  .panel-details, .form-details { margin-block: 16px; border-top: 1px solid var(--border-strong); }
+  summary { cursor: pointer; }
+  .panel-details > summary, .form-details > summary { font-weight: 600; padding-block: 14px; }
+  .selected-file { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+                   padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 10px; }
+  .app-title, .app-sub, .settings-hint, #modalBody { overflow-wrap: anywhere; }
+  .sidebar { overflow-y: auto; }
+  .switch input:focus-visible + .slider { outline: 2px solid var(--blue); outline-offset: 2px; }
+  @media (max-width: 768px) { .content { padding-bottom: calc(78px + env(safe-area-inset-bottom)); } }
+  .zip-dropzone { width: 100%; color: var(--text); font: inherit;
     border: 2px dashed var(--border-strong);
     border-radius: 22px;
     padding: 26px 20px;
@@ -498,10 +486,20 @@
     transition: border-color 0.18s ease, background 0.18s ease, transform 0.15s ease;
     cursor: pointer;
   }
-  .zip-dropzone.dragover {
+  .zip-dropzone strong, .zip-dropzone .settings-hint { display: block; }
+  [data-zip-drop].dragover {
     border-color: var(--blue);
-    background: var(--sidebar-active);
+    outline: 3px dashed var(--blue); outline-offset: -4px;
     transform: scale(1.01);
+  }
+  @media (max-width: 700px) {
+    .home-tasks { grid-template-columns: 1fr; gap: 10px; }
+    .task-card { padding: 16px 18px; }
+    .apps-grid { grid-template-columns: 1fr; }
+    .spotlight-trigger, .topbar-refresh-btn { display: none; }
+    .field input, .field textarea { font-size: 16px; }
+    .modal-backdrop { padding: 10px; }
+    .modal { padding: 18px; max-height: 92dvh; }
   }
   .hidden { display: none !important; }
   .link-subtle { color: var(--blue); text-decoration: none; font-weight: 500; font-size: 12.5px; }
@@ -513,8 +511,8 @@
   <h1>本体で PiDeck を開く</h1>
   <p>この HTML は管理画面の部品です。PiDeck をセットアップした本体では、下のボタンから管理画面に入れます。</p>
   <a class="btn btn-primary" href="http://127.0.0.1:8090">本体の管理画面を開く</a>
-  <p>はじめて使う場合は、配布 ZIP を保存したフォルダーで端末を開き、次のコマンドを実行してください。</p>
-  <pre>python3 pideck-rpi-server.zip</pre>
+  <p>Linux デスクトップでは配布ファイルの <strong>pideck-desktop.deb</strong> をダブルクリックしてインストールし、アプリ一覧から「PiDeck」を開きます。</p>
+  <details><summary>サーバー版 ZIP から起動する場合</summary><p>ZIP を保存したフォルダーで端末を開いて実行します。</p><pre>python3 pideck-rpi-server.zip</pre></details>
   <p>別の PC やスマホからは、Pi のインストーラーの最後に表示された URL を開いてください。</p>
 </main>
 <div class="toast-stack" id="toastStack" aria-live="polite"></div>
@@ -536,7 +534,7 @@
     </div>
 
     <div class="nav-group-label">コントロール</div>
-    <button class="nav-item active" data-view="home" data-action="nav">
+    <button class="nav-item active" aria-current="page" data-view="home" data-action="nav">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
       ホーム
     </button>
@@ -614,18 +612,16 @@
       </div>
       <!-- HOME -->
       <section id="view-home">
-        <div class="host-banner">
-          <div class="host-info">
-            <h2 id="hostModel">本体を確認中…</h2>
-            <div class="host-meta" id="hostMeta"></div>
-            <button type="button" class="btn btn-soft btn-sm hidden" id="homeLanCopy" data-action="copy-lan-url" style="margin-top:8px"></button>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn btn-primary btn-sm" data-action="nav" data-view="store">アプリを追加</button>
-            <button class="btn btn-sm" data-action="nav" data-view="security">安全性チェック</button>
-          </div>
+        <div class="home-tasks" role="group" aria-label="ホームの操作">
+          <button class="task-card task-upload" data-zip-drop data-action="trigger-zip-deploy" disabled>
+            <span class="task-icon" aria-hidden="true">↑</span>
+            <span><strong>ZIP を選んで公開</strong><small>この端末からサイトの ZIP を選ぶか、ここにドロップ</small></span>
+          </button>
+          <button class="task-card" data-action="nav" data-view="store">
+            <span class="task-icon" aria-hidden="true">＋</span>
+            <span><strong>アプリを追加</strong><small>ストアから使いたいアプリを選ぶ</small></span>
+          </button>
         </div>
-
         <div class="section-head">
           <div>
             <h3 class="section-title">この本体のアプリ</h3>
@@ -635,48 +631,59 @@
         </div>
         <div class="apps-grid" id="homeAppsGrid"></div>
 
-        <div class="cc-grid" id="ccGrid"></div>
-        <div class="metrics-grid" id="metricsGrid"></div>
-
-        <div class="card spark-card">
-          <div>
-            <div class="metric-title">リアルタイム負荷推移（CPU / メモリ）</div>
-            <div class="metric-sub" id="sparkSummary">直近のCPU・メモリ推移を表示しています</div>
+        <div class="section-head"><h3 class="section-title">本体とネットワーク</h3></div>
+        <div class="host-banner">
+          <div class="host-info">
+            <h2 id="hostModel">本体を確認中…</h2>
+            <div class="host-meta" id="hostMeta"></div>
+            <button type="button" class="btn btn-soft btn-sm hidden" id="homeLanCopy" data-action="copy-lan-url" style="margin-top:8px"></button>
           </div>
-          <svg class="spark-svg" id="sparkSvg" viewBox="0 0 300 54" preserveAspectRatio="none"></svg>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-sm" data-action="nav" data-view="security">安全性チェック</button>
+          </div>
         </div>
 
+        <div class="cc-grid" id="ccGrid"></div>
+        <details class="panel-details">
+          <summary>CPU・メモリなどの使用状況を見る</summary>
+          <div class="metrics-grid" id="metricsGrid"></div>
+
+          <div class="card spark-card">
+            <div>
+              <div class="metric-title">リアルタイム負荷推移（CPU / メモリ）</div>
+              <div class="metric-sub" id="sparkSummary">直近のCPU・メモリ推移を表示しています</div>
+            </div>
+            <svg class="spark-svg" id="sparkSvg" viewBox="0 0 300 54" preserveAspectRatio="none"></svg>
+          </div>
+        </details>
       </section>
 
       <!-- WEB SERVERS -->
       <section id="view-web" class="hidden">
         <div class="section-head">
           <div>
-            <h3 class="section-title">Webサーバー &amp; 静的サイトホスティング</h3>
-            <p class="section-sub">タイトルと本文を入力してページを公開できます。作成済みのサイトは ZIP から読み込めます。</p>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn btn-primary btn-sm" data-action="compose-page">Web ページを作る</button>
-            <button class="btn btn-soft btn-sm" data-action="trigger-zip-deploy">ZIPからサイト公開</button>
-            <button class="btn btn-soft btn-sm" data-action="open-new-site">HTMLを手書き作成</button>
+            <h3 class="section-title">Web サイトの公開と更新</h3>
+            <p class="section-sub">この端末に保存したサイトの ZIP を PiDeck 本体に送って公開します。</p>
           </div>
         </div>
-        <div class="zip-dropzone" id="webZipDropzone" data-action="trigger-zip-deploy">
-          <div style="font-size:28px;margin-bottom:6px;">📦</div>
-          <div style="font-size:15px;font-weight:700;">サイトの ZIP ファイルをここにドロップ（またはクリックして選択）</div>
-          <div style="font-size:12.5px;color:var(--text-secondary);margin-top:4px;">HTML / CSS / JS / 画像入りの ZIP を自動で安全性チェック（Zip-Slip 防止）して専用ポートで即公開します</div>
-        </div>
+        <button type="button" class="zip-dropzone" data-zip-drop data-action="trigger-zip-deploy" disabled>
+          <strong>ZIP を選んで公開</strong>
+          <span class="settings-hint">ここにドロップもできます。index.html または index.htm を含む ZIP（25 MB まで）</span>
+        </button>
         <input type="file" id="deployZipInput" accept=".zip,application/zip" class="hidden" data-change="deploy-zip-file" />
         <input type="file" id="updateZipInput" accept=".zip,application/zip" class="hidden" data-change="update-zip-file" />
         <div class="apps-grid" id="webAppsGrid"></div>
 
-        <div class="section-head">
-          <div>
-            <h3 class="section-title">利用可能なWebサーバーエンジン</h3>
-            <p class="section-sub">公式検証済みイメージ（Rootless Podman対応ポート）からワンクリック追加</p>
+        <details class="panel-details">
+          <summary>Web サーバーを個別に追加</summary>
+          <div class="section-head">
+            <div>
+              <h3 class="section-title">利用可能なWebサーバーエンジン</h3>
+              <p class="section-sub">公式検証済みイメージ（Rootless Podman対応ポート）からワンクリック追加</p>
+            </div>
           </div>
-        </div>
-        <div class="apps-grid" id="webTemplatesGrid"></div>
+          <div class="apps-grid" id="webTemplatesGrid"></div>
+        </details>
       </section>
 
       <!-- VPN & TAILSCALE -->
@@ -716,8 +723,8 @@
       <section id="view-store" class="hidden">
         <div class="section-head">
           <div>
-            <h3 class="section-title">公式検証済みアプリストア</h3>
-            <p class="section-sub">全アプリが公式Docker Hub / GHCRのARM64対応イメージです</p>
+            <h3 class="section-title">アプリストア</h3>
+            <p class="section-sub">使いたいアプリを選んで「インストール」を押してください。</p>
           </div>
         </div>
         <div class="segmented" id="storeFilter">
@@ -883,40 +890,28 @@
   </div>
 </div>
 
-<!-- Floating macOS Glass Dock -->
-<div class="mac-dock-wrap" aria-label="クイックドック">
-  <nav class="mac-dock" id="macDock">
-    <button class="dock-btn active" data-view="home" data-action="nav" title="ホーム" style="background:linear-gradient(145deg,#007AFF,#5856D6);">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
-    </button>
-    <button class="dock-btn" data-view="web" data-action="nav" title="Webサーバー" style="background:linear-gradient(145deg,#34C759,#30B0C7);">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
-    </button>
-    <button class="dock-btn" data-view="vpn" data-action="nav" title="VPN・Tailscale" style="background:linear-gradient(145deg,#5856D6,#AF52DE);">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-    </button>
-    <button class="dock-btn" data-view="store" data-action="nav" title="アプリストア" style="background:linear-gradient(145deg,#0A84FF,#30B0C7);">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-    </button>
-    <button class="dock-btn" data-view="containers" data-action="nav" title="コンテナ管理" style="background:linear-gradient(145deg,#FF9500,#FF3B30);">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-    </button>
-    <div class="dock-sep"></div>
-    <button class="dock-btn" data-view="sdcard" data-action="nav" title="SDカード導入" style="background:linear-gradient(145deg,#30B0C7,#007AFF);">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 6v4M12 6v4M15 6v4"/></svg>
-    </button>
-    <button class="dock-btn" data-view="security" data-action="nav" title="セキュリティ監査" style="background:linear-gradient(145deg,#34C759,#248A3D);">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
-    </button>
-    <button class="dock-btn" data-view="settings" data-action="nav" title="設定" style="background:linear-gradient(145deg,#8E8E93,#636366);">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-    </button>
-  </nav>
-</div>
+<nav class="mobile-nav" aria-label="よく使う画面">
+  <button class="dock-btn active" data-view="home" data-action="nav" aria-current="page">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
+    ホーム
+  </button>
+  <button class="dock-btn" data-view="web" data-action="nav">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
+    サイト
+  </button>
+  <button class="dock-btn" data-view="store" data-action="nav">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    アプリストア
+  </button>
+  <button class="dock-btn" data-view="settings" data-action="nav">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    設定
+  </button>
+</nav>
 
 <!-- Generic Modal -->
 <div class="modal-backdrop" id="modalBackdrop">
-  <div class="modal" role="dialog" aria-modal="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-head">
       <h3 class="modal-title" id="modalTitle">設定</h3>
       <button class="btn btn-icon btn-soft" data-action="close-modal" aria-label="閉じる">✕</button>
@@ -1085,6 +1080,7 @@ function renderSystem() {
     ? `接続中: http://${m.tailscale_host.ip}:${sys.server.port} から外出先アクセス可能です。`
     : "Pi 本体の Tailscale を接続すると、管理画面を開くための Tailscale IP が表示されます。";
 
+  document.querySelectorAll("[data-zip-drop]").forEach(button => { button.disabled = rt.engine === "unavailable"; });
   document.getElementById("engineHelp").classList.toggle("hidden", rt.engine !== "unavailable");
   const pillDot = document.getElementById("engineDot");
   const pillText = document.getElementById("engineStatusText");
@@ -1178,7 +1174,7 @@ function appStatusLabel(status) {
   return labels[status] || "停止中";
 }
 
-function renderAppCard(app) {
+function renderAppCard(app, compact = false) {
   const running = app.status === "running";
   const url = appUrl(app);
   const nameAttr = escapeHtml(app.name);
@@ -1199,20 +1195,20 @@ function renderAppCard(app) {
           <span class="slider"></span>
         </label>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      ${compact ? '' : `<div style="display:flex;gap:6px;flex-wrap:wrap;">
         <span class="badge ${app.trusted ? 'badge-green' : 'badge-orange'}">${app.trusted ? '✓ 公式検証済み' : 'カスタムイメージ'}</span>
         <span class="badge badge-blue" style="font-family:var(--mono);">${escapeHtml(app.image.split('/').pop())}</span>
         ${app.tailscale_exit_node ? '<span class="badge badge-blue">Exit Node を提供する設定</span>' : ''}
-      </div>
+      </div>`}
       <div class="app-footer">
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           ${url && running ? `<a class="btn btn-soft btn-sm" href="${url}" target="_blank" rel="noopener">開く ↗</a>` : ''}
-          ${app.editable_html ? `<button class="btn btn-soft btn-sm" data-action="edit-page" data-app="${nameAttr}">ページを編集</button><button class="btn btn-soft btn-sm" data-action="trigger-zip-update" data-app="${nameAttr}">ZIP更新</button>` : ''}
+          ${app.editable_html ? `<button class="btn btn-soft btn-sm" data-action="trigger-zip-update" data-app="${nameAttr}">ZIP で更新</button>` : ''}
           <button class="btn btn-soft btn-sm" data-action="open-reconfig" data-app="${nameAttr}">設定</button>
           <button class="btn btn-soft btn-sm" data-action="view-logs" data-app="${nameAttr}">ログ</button>
-          <button class="btn btn-soft btn-sm" data-action="view-cmd" data-app="${nameAttr}">コマンド</button>
+          ${compact ? '' : `<button class="btn btn-soft btn-sm" data-action="view-cmd" data-app="${nameAttr}">コマンド</button>`}
         </div>
-        <button class="btn btn-danger btn-sm" data-action="confirm-remove" data-app="${nameAttr}">削除</button>
+        ${compact ? '' : `<button class="btn btn-danger btn-sm" data-action="confirm-remove" data-app="${nameAttr}">削除</button>`}
       </div>
     </div>`;
 }
@@ -1266,24 +1262,22 @@ function renderAppsAndViews() {
   `;
 
   document.getElementById("homeAppsGrid").innerHTML = STATE.apps.length
-    ? STATE.apps.map(renderAppCard).join("")
+    ? STATE.apps.map(app => renderAppCard(app, true)).join("")
     : !STATE.system ? "" : STATE.system.runtime.engine === "unavailable"
       ? '<div class="card" style="grid-column:1/-1">上の「本体の状態を確認する」からアプリを動かす準備を進めてください。</div>'
       : `<div class="card" style="grid-column:1/-1">
-          <h3 class="section-title">最初の Web ページを作ってみましょう</h3>
-          <p class="section-sub" style="margin:8px 0 14px">タイトルと本文を入力すると、この本体でページを公開できます。</p>
-          <button class="btn btn-primary" data-action="compose-page">Web ページを作る</button>
+          <p class="section-sub">まだアプリがありません。上の「ZIP を選んで公開」からサイトを追加できます。</p>
         </div>`;
 
   const webApps = STATE.apps.filter(a => a.category === "web");
   document.getElementById("webAppsGrid").innerHTML = webApps.length
-    ? webApps.map(renderAppCard).join("")
-    : `<div class="card" style="grid-column:1/-1;color:var(--text-secondary);">現在稼働中のWebサーバーはありません。「Web ページを作る」から追加できます。</div>`;
+    ? webApps.map(app => renderAppCard(app)).join("")
+    : `<div class="card" style="grid-column:1/-1;color:var(--text-secondary);">まだサイトがありません。公開するとここに表示されます。</div>`;
   document.getElementById("webTemplatesGrid").innerHTML = STATE.catalog.filter(c => c.category === "web").map(renderCatalogCard).join("");
 
   const vpnInstalled = STATE.apps.filter(a => a.category === "vpn");
   const vpnTemplates = STATE.catalog.filter(c => c.category === "vpn");
-  document.getElementById("vpnGrid").innerHTML = [...vpnInstalled.map(renderAppCard), ...vpnTemplates.map(renderCatalogCard)].join("");
+  document.getElementById("vpnGrid").innerHTML = [...vpnInstalled.map(app => renderAppCard(app)), ...vpnTemplates.map(renderCatalogCard)].join("");
 
   const filtered = STATE.storeFilter === "all" ? STATE.catalog : STATE.catalog.filter(c => c.category === STATE.storeFilter);
   document.getElementById("storeGrid").innerHTML = filtered.map(renderCatalogCard).join("");
@@ -1361,7 +1355,13 @@ function switchView(view) {
   document.getElementById("pageTitle").textContent = titles[view] || "PiDeck";
   document.querySelectorAll("main > section").forEach(s => s.classList.add("hidden"));
   document.getElementById(`view-${view}`).classList.remove("hidden");
-  document.querySelectorAll(".nav-item, .dock-btn").forEach(b => b.classList.toggle("active", b.dataset.view === view));
+  document.querySelectorAll(".nav-item, .dock-btn").forEach(button => {
+    const active = button.dataset.view === view;
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+  window.scrollTo(0, 0);
   toggleDrawer(false);
   if (view === "security") loadSecurityAudit(false);
   if (view === "vpn") loadTailscaleStatus();
@@ -1431,55 +1431,38 @@ function openInstallModal(tplId) {
   for (let suffix = 2; names.has(suggestedName); suffix++) suggestedName = `${tpl.id}-${suffix}`;
   const suggestedPort = tpl.default_port ? nextFreePort(tpl.default_port) : 0;
 
-  const envFields = Object.entries(tpl.env || {}).map(([k, v]) => `
+  const envField = ([key, value]) => `
     <div class="field">
-      <label>${escapeHtml(k)} <span style="font-weight:400;color:var(--text-tertiary);">${escapeHtml((tpl.env_hints && tpl.env_hints[k]) || "")}</span></label>
-      <input class="input" data-env-key="${escapeHtml(k)}" value="${escapeHtml(v)}" placeholder="${escapeHtml(k)}" />
-    </div>`).join("");
-
-  const firstPage = tplId === "nginx" && !STATE.apps.length;
-  openModal(firstPage ? "最初の Web ページを作る" : `${tpl.name} をインストール`, `
-    ${firstPage ? `<p>「インストールして起動」を押すと、本体に Nginx を追加します。用意されたページが開けたら完了です。</p>
-    <p class="settings-hint">ページは同じネットワークの端末からも開ける場合があります。</p>
-    <details style="margin:14px 0"><summary>名前やポート番号を変更する（任意）</summary>` : ""}
-    <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">${escapeHtml(tpl.notes || tpl.description)}</p>
-    <div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-      <span class="badge badge-green">✓ 公式検証済み</span>
-      <span style="font-family:var(--mono);font-size:12px;color:var(--text-secondary);">${escapeHtml(tpl.image)}</span>
-    </div>
+      <label for="instEnv-${escapeHtml(key)}">${escapeHtml(tpl.env_hints?.[key] || key)}</label>
+      <input class="input" id="instEnv-${escapeHtml(key)}" data-env-key="${escapeHtml(key)}" value="${escapeHtml(value)}" />
+    </div>`;
+  const env = Object.entries(tpl.env || {});
+  openModal(`${tpl.name} をインストール`, `
+    <p>${escapeHtml(tpl.setup_hint || tpl.description)}</p>
+    ${env.filter(([key]) => key === "WG_HOST").map(envField).join("")}
+    <details class="form-details"><summary>詳細設定（任意）</summary>
+    <p class="settings-hint">${escapeHtml(tpl.notes || "")}</p>
+    <p class="settings-hint">${escapeHtml(tpl.image)}</p>
     <div class="field">
-      <label>サービス識別名（英数字・ハイフン）</label>
+      <label for="instName">サービス識別名（英数字・ハイフン）</label>
       <input class="input" id="instName" value="${escapeHtml(suggestedName)}" />
     </div>
     ${tpl.default_port ? `
     <div class="field">
-      <label>公開ポート番号（空きポートを自動提案）</label>
-      <input class="input" id="instPort" type="number" min="1" max="65535" value="${suggestedPort}" />
+      <label for="instPort">公開ポート番号</label>
+      <input class="input" id="instPort" type="number" min="1" max="65535" placeholder="自動（候補 ${suggestedPort}）" />
       <div class="port-warn hidden" id="instPortWarn"></div>
     </div>` : ""}
-    ${envFields}
+    ${env.filter(([key]) => key !== "WG_HOST").map(envField).join("")}
     ${tpl.id === "tailscale" ? exitNodeField() : ""}
-    ${firstPage ? "</details>" : ""}
+    </details>
     <p id="installFeedback" role="status" aria-live="polite" style="overflow-wrap:anywhere"></p>
     <div class="modal-actions">
       <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
       <button class="btn btn-primary" data-action="submit-install" data-tpl="${escapeHtml(tpl.id)}">インストールして起動</button>
     </div>
   `);
-  const portInp = document.getElementById("instPort");
-  if (portInp) {
-    portInp.addEventListener("input", () => {
-      const val = Number(portInp.value);
-      const clash = STATE.apps.find(a => Number(a.port) === val && val > 0);
-      const warn = document.getElementById("instPortWarn");
-      if (clash) {
-        warn.textContent = `⚠ ポート ${val} は「${clash.name}」が使用中です。空きポート例: ${nextFreePort(val + 1)}`;
-        warn.classList.remove("hidden");
-      } else {
-        warn.classList.add("hidden");
-      }
-    });
-  }
+  bindPortWarning("instPort", "instPortWarn");
 }
 
 async function submitInstall(button) {
@@ -1487,7 +1470,7 @@ async function submitInstall(button) {
   const tplId = button.dataset.tpl;
   const name = document.getElementById("instName").value.trim();
   const portEl = document.getElementById("instPort");
-  const port = portEl ? Number(portEl.value) : 0;
+  const port = portEl?.value ? Number(portEl.value) : null;
   const env = {};
   document.querySelectorAll("[data-env-key]").forEach(inp => { env[inp.dataset.envKey] = inp.value.trim(); });
   const tailscale_exit_node = document.getElementById("tailscaleExitNode")?.checked || undefined;
@@ -1501,7 +1484,7 @@ async function submitInstall(button) {
   feedback.textContent = "アプリを準備しています。初回はダウンロードに数分かかることがあります。";
   const stillOpen = () => button.isConnected && document.getElementById("modalBackdrop").classList.contains("open");
   try {
-    const result = await apiFetch("/api/apps/install", { method: "POST", body: JSON.stringify({ template_id: tplId, name, port, env, tailscale_exit_node }) });
+    const result = await apiFetch("/api/apps/install", { method: "POST", body: JSON.stringify({ template_id: tplId, name, port, auto_port: port === null, env, tailscale_exit_node }) });
     if (stillOpen()) {
       const url = appUrl(result.app);
       openModal(`${result.app.display_name || result.app.name} を起動しました`, `
@@ -1523,168 +1506,6 @@ async function submitInstall(button) {
     cancel.textContent = "キャンセル";
     button.disabled = false;
     inputs.forEach(input => { input.disabled = false; });
-  }
-}
-
-function openNewSiteModal() {
-  const suggestedPort = nextFreePort(8085);
-  openModal("新しい静的Webサイトを作成", `
-    <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">公式 Nginx (Alpine) コンテナで専用ポートのWebサイトを即座に公開します。</p>
-    <div class="field"><label>サイト名（例: portfolio, blog）</label><input class="input" id="siteName" value="my-site" /></div>
-    <div class="field"><label>公開ポート番号</label><input class="input" id="sitePort" type="number" value="${suggestedPort}" /><div class="port-warn hidden" id="sitePortWarn"></div></div>
-    <div class="field"><label>index.html の初期内容</label>
-      <textarea class="textarea" id="siteHtml">&lt;!doctype html&gt;
-&lt;html lang="ja"&gt;
-&lt;head&gt;&lt;meta charset="utf-8"&gt;&lt;title&gt;My Pi Site&lt;/title&gt;&lt;/head&gt;
-&lt;body style="font-family:-apple-system,sans-serif;text-align:center;padding:60px;"&gt;
-  &lt;h1&gt;Hello from Raspberry Pi!&lt;/h1&gt;
-  &lt;p&gt;PiDeckで公開中のWebサイトです。&lt;/p&gt;
-&lt;/body&gt;
-&lt;/html&gt;</textarea>
-    </div>
-    <div class="modal-actions">
-      <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
-      <button class="btn btn-primary" data-action="submit-new-site">サイトを公開</button>
-    </div>
-  `);
-  bindPortWarning("sitePort", "sitePortWarn");
-}
-
-async function submitNewSite() {
-  const rawName = document.getElementById("siteName").value.trim() || "my-site";
-  const name = rawName.startsWith("site-") ? rawName : `site-${rawName}`;
-  const port = Number(document.getElementById("sitePort").value);
-  const static_html = document.getElementById("siteHtml").value;
-  try {
-    closeModal();
-    await apiFetch("/api/apps/install", {
-      method: "POST",
-      body: JSON.stringify({ template_id: "nginx", name, display_name: `Webサイト: ${rawName}`, port, static_html }),
-    });
-    showToast(`Webサイト「${rawName}」を公開しました`, "success");
-    await refreshAll(false);
-  } catch (err) { showToast(err.message, "error"); }
-}
-
-function showPageForm(app = null, documentData = null) {
-  const editing = Boolean(app);
-  const requestId = editing ? null : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
-  const fields = documentData?.page || { title: "", body: "" };
-  openModal(editing ? "ページの文章を編集" : "Web ページを作る", `
-    <form id="pageForm">
-      <div class="field"><label for="pageTitleInput">タイトル</label>
-        <input class="input" id="pageTitleInput" maxlength="160" required placeholder="例：今週のお知らせ"></div>
-      <div class="field"><label for="pageBodyInput">本文</label>
-        <textarea class="textarea" style="font:inherit" id="pageBodyInput" maxlength="30000" placeholder="公開したい文章を入力してください"></textarea></div>
-      <details class="field"><summary>公開前に見え方を確認</summary>
-        <article class="page-preview"><h2></h2><p></p></article></details>
-      ${editing ? "" : '<p class="settings-hint">公開すると、同じネットワークの端末からページを開ける場合があります。</p>'}
-      ${editing ? `<details><summary>詳細な編集</summary><button type="button" class="btn btn-soft btn-sm" data-action="edit-html" data-app="${escapeHtml(app.name)}">保存済みの HTML を開く</button></details>` : ""}
-      <p role="status" id="pageFeedback"></p>
-      <div class="modal-actions">
-        <button type="button" class="btn btn-soft" data-action="close-modal">閉じる</button>
-        <button type="submit" class="btn btn-primary">${editing ? "変更を保存" : "ページを公開"}</button>
-      </div>
-    </form>`);
-  const form = document.getElementById("pageForm");
-  const title = form.querySelector("#pageTitleInput");
-  const body = form.querySelector("#pageBodyInput");
-  const feedback = form.querySelector("#pageFeedback");
-  const submit = form.querySelector('[type="submit"]');
-  title.value = fields.title;
-  body.value = fields.body;
-  function updatePreview() {
-    form.querySelector(".page-preview h2").textContent = title.value;
-    form.querySelector(".page-preview p").textContent = body.value;
-  }
-  form.addEventListener("input", updatePreview);
-  updatePreview();
-  title.focus();
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (submit.disabled) return;
-    if (!title.value.trim()) {
-      feedback.textContent = "タイトルを入力してください。";
-      title.focus();
-      return;
-    }
-    submit.disabled = true;
-    title.readOnly = body.readOnly = true;
-    feedback.textContent = editing ? "変更を保存しています…" : "ページを公開しています。初回は数分かかることがあります。";
-    const page = {title: title.value.trim(), body: body.value};
-    const here = () => form.isConnected && document.getElementById("modalBackdrop").classList.contains("open");
-    try {
-      const path = editing ? `/api/apps/${encodeURIComponent(app.name)}/html` : "/api/sites/page";
-      const result = await apiFetch(path, {
-        method: "POST", body: JSON.stringify(editing ? {page, revision: documentData.revision} : {...page, request_id: requestId}),
-      });
-      const saved = editing ? app : result.app;
-      const url = appUrl(saved);
-      const message = editing ? "ページの文章を保存しました" : "ページを公開しました";
-      if (here()) {
-        openModal(message, `
-          <p>${escapeHtml(page.title)}</p>
-          <div class="modal-actions">
-            <button class="btn btn-soft" data-action="close-modal">閉じる</button>
-            ${url && saved.status === "running" ? `<a class="btn btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener">ページを開く ↗</a>` : ""}
-          </div>`);
-      } else {
-        showToast(message, "success");
-      }
-      await refreshAll(false);
-    } catch (error) {
-      if (!here()) { showToast(error.message, "error"); return; }
-      feedback.textContent = error.message;
-      submit.disabled = false;
-      title.readOnly = body.readOnly = false;
-    }
-  });
-}
-
-async function openPageEditor(name, raw = false) {
-  openModal("ページを編集", '<p id="pageLoading" role="status">現在のページを読み込んでいます…</p>');
-  const loading = document.getElementById("pageLoading");
-  try {
-    const data = await apiFetch(`/api/apps/${encodeURIComponent(name)}/html`);
-    if (!loading.isConnected || !document.getElementById("modalBackdrop").classList.contains("open")) return;
-    const app = STATE.apps.find(item => item.name === name);
-    if (!app) { loading.textContent = "アプリの一覧を更新してから開き直してください。"; return; }
-    if (data.page && !raw) { showPageForm(app, data); return; }
-    if (!raw) {
-      openModal("このサイトを更新する", `
-        <p>このページには独自の HTML があります。編集済みのサイト一式を ZIP で選ぶと、今と同じアドレスで更新できます。</p>
-        <div class="modal-actions">
-          <button class="btn btn-soft" data-action="edit-html" data-app="${escapeHtml(name)}">HTML編集</button>
-          <button class="btn btn-primary" data-action="trigger-zip-update" data-app="${escapeHtml(name)}">ZIP更新</button>
-        </div>`);
-      return;
-    }
-    openModal(`HTML編集: ${name}`, `
-      <div class="field"><label for="editHtmlArea">index.html</label><textarea class="textarea" id="editHtmlArea" style="min-height:240px"></textarea></div>
-      <p id="htmlFeedback" role="status"></p>
-      <div class="modal-actions">
-        <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
-        <button class="btn btn-primary" id="saveRawHtml">保存して反映</button>
-      </div>`);
-    const area = document.getElementById("editHtmlArea");
-    const button = document.getElementById("saveRawHtml");
-    const feedback = document.getElementById("htmlFeedback");
-    area.value = data.html;
-    button.addEventListener("click", async () => {
-      button.disabled = area.readOnly = true;
-      try {
-        await apiFetch(`/api/apps/${encodeURIComponent(name)}/html`, {
-          method: "POST", body: JSON.stringify({html: area.value, revision: data.revision}),
-        });
-        if (area.isConnected) closeModal();
-        showToast("ページを保存しました", "success");
-      } catch (error) {
-        feedback.textContent = error.message;
-        button.disabled = area.readOnly = false;
-      }
-    });
-  } catch (error) {
-    loading.textContent = error.message;
   }
 }
 
@@ -1782,71 +1603,91 @@ async function submitReconfigure(name) {
   } catch (err) { showToast(err.message, "error"); }
 }
 
-let _PENDING_ZIP_UPDATE_APP = null;
-
-function openZipDeployConfirm(file) {
+function openZipDeployConfirm(file, appName = null) {
   if (!file) return;
   if (!file.name.toLowerCase().endsWith(".zip")) {
     showToast(".zip ファイルを選択してください", "error");
     return;
   }
-  const stem = file.name.replace(/\.zip$/i, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "my-site";
-  const suggestedPort = nextFreePort(8085);
-  window._PENDING_DEPLOY_ZIP_FILE = file;
-  openModal("ZIP からサイトを公開", `
-    <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">選択中: <strong>${escapeHtml(file.name)}</strong> (${(file.size / 1024).toFixed(1)} KB)<br>単一フォルダ入り ZIP も自動で展開ルートを調整して公開します。</p>
-    <div class="field"><label>サイト識別名（英数字・ハイフン）</label><input class="input" id="zipSiteName" value="${escapeHtml(stem)}" /></div>
-    <div class="field"><label>公開ポート番号</label><input class="input" id="zipSitePort" type="number" value="${suggestedPort}" /><div class="port-warn hidden" id="zipSitePortWarn"></div></div>
-    <div class="modal-actions">
-      <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
-      <button class="btn btn-primary" data-action="submit-zip-deploy">展開して公開する</button>
-    </div>
-  `);
+  const app = STATE.apps.find(item => item.name === appName);
+  if (appName && !app) { showToast("対象のサイトが見つかりません。一覧を確認してください。", "error"); return; }
+  const displayName = app?.display_name || file.name.slice(0, -4) || "Web サイト";
+  const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+  const chooseAgain = app ? `data-action="trigger-zip-update" data-app="${escapeHtml(app.name)}"` : 'data-action="trigger-zip-deploy"';
+  openModal(app ? "ZIP でサイトを更新" : "ZIP からサイトを公開", `
+    <form id="zipForm">
+      <div class="selected-file"><strong>${escapeHtml(file.name)}</strong>
+        <button type="button" class="btn btn-soft btn-sm" ${chooseAgain}>選び直す</button></div>
+      <p>${app ? `「${escapeHtml(displayName)}」のファイル一式を差し替えます。サイトのアドレスは同じです。`
+        : "選んだ ZIP を PiDeck 本体に送信して、新しいサイトを公開します。"}</p>
+      ${app ? "" : `<details class="form-details"><summary>詳細設定（任意）</summary>
+        <div class="field"><label for="zipSiteName">サイト識別名</label>
+          <input class="input" id="zipSiteName" placeholder="自動で決める" maxlength="48"></div>
+        <div class="field"><label for="zipSitePort">公開ポート番号</label>
+          <input class="input" id="zipSitePort" type="number" min="1" max="65535" placeholder="空いている番号を使う">
+          <div class="port-warn hidden" id="zipSitePortWarn"></div></div>
+      </details>`}
+      <p role="status" id="zipFeedback"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-soft" data-action="close-modal">閉じる</button>
+        <button type="submit" class="btn btn-primary">${app ? "差し替えて更新" : "公開する"}</button>
+      </div>
+    </form>`);
   bindPortWarning("zipSitePort", "zipSitePortWarn");
-}
-
-async function submitZipDeploy() {
-  const file = window._PENDING_DEPLOY_ZIP_FILE;
-  if (!file) return;
-  const rawName = (document.getElementById("zipSiteName").value || "my-site").trim();
-  const port = Number(document.getElementById("zipSitePort").value || 8085);
-  closeModal();
-  showToast(`${file.name} を展開して公開しています...`, "info");
-  try {
-    const url = `/api/sites/deploy-zip?name=${encodeURIComponent(rawName)}&port=${encodeURIComponent(port)}&display_name=${encodeURIComponent("Webサイト: " + rawName)}`;
-    const resp = await fetch(url, { method: "POST", headers: { "Content-Type": "application/zip" }, body: file });
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error || "公開に失敗しました");
-    showToast(`「${rawName}」を公開しました（${data.files_extracted}ファイル展開）`, "success");
-    window._PENDING_DEPLOY_ZIP_FILE = null;
-    await refreshAll(false);
-  } catch (err) {
-    showToast(err.message, "error");
+  const form = document.getElementById("zipForm");
+  const feedback = form.querySelector("#zipFeedback");
+  const submit = form.querySelector('[type="submit"]');
+  if (file.size === 0 || file.size > 25 * 1024 * 1024) {
+    submit.disabled = true;
+    feedback.textContent = file.size === 0 ? "空のファイルです。サイトの ZIP を選び直してください。"
+      : "ZIP は 25 MB までです。サイズを小さくして選び直してください。";
   }
-}
-
-async function handleZipUpdateFile(file) {
-  const appName = _PENDING_ZIP_UPDATE_APP;
-  _PENDING_ZIP_UPDATE_APP = null;
-  if (!file || !appName) return;
-  if (!file.name.toLowerCase().endsWith(".zip")) {
-    showToast(".zip ファイルを選択してください", "error");
-    return;
-  }
-  showToast(`${appName} を ${file.name} で更新中...`, "info");
-  try {
-    const resp = await fetch(`/api/apps/${encodeURIComponent(appName)}/upload-zip`, {
-      method: "POST",
-      headers: { "Content-Type": "application/zip" },
-      body: file,
-    });
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error || "更新に失敗しました");
-    showToast(`${appName} を更新しました（${data.files_extracted}ファイル展開）`, "success");
-    await refreshAll(false);
-  } catch (err) {
-    showToast(err.message, "error");
-  }
+  form.querySelector(".selected-file button").focus();
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    let endpoint;
+    if (app) {
+      endpoint = `/api/apps/${encodeURIComponent(app.name)}/upload-zip`;
+    } else {
+      const params = new URLSearchParams({display_name: displayName, request_id: requestId});
+      const name = form.querySelector("#zipSiteName").value.trim();
+      const port = form.querySelector("#zipSitePort").value;
+      if (name) params.set("name", name);
+      if (port) params.set("port", port);
+      endpoint = `/api/sites/deploy-zip?${params}`;
+    }
+    const inputs = form.querySelectorAll("input");
+    const here = () => form.isConnected && document.getElementById("modalBackdrop").classList.contains("open");
+    submit.disabled = true;
+    form.querySelector(".selected-file button").disabled = true;
+    inputs.forEach(input => { input.readOnly = true; });
+    feedback.textContent = app ? "サイトを更新しています…" : "サイトを準備しています。初回は数分かかることがあります。";
+    try {
+      const data = await apiFetch(endpoint, {
+        method: "POST", headers: {"Content-Type": "application/zip"}, body: file,
+      });
+      const message = app ? "サイトを更新しました" : "サイトを公開しました";
+      if (here()) {
+        const site = data.app || app;
+        const url = site.status === "running" ? appUrl(site) : null;
+        openModal(message, `
+          <p>${escapeHtml(displayName)}</p>
+          ${url ? "" : "<p>表示するにはホームのスイッチでサイトを起動してください。</p>"}
+          <div class="modal-actions"><button class="btn btn-soft" data-action="close-modal">閉じる</button>
+            ${url ? `<a class="btn btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener">サイトを開く ↗</a>` : ""}</div>`);
+      } else {
+        showToast(message, "success");
+      }
+      await refreshAll(false);
+    } catch (error) {
+      if (!here()) { showToast(error.message, "error"); return; }
+      feedback.textContent = error.message;
+      submit.disabled = false;
+      form.querySelector(".selected-file button").disabled = false;
+      inputs.forEach(input => { input.readOnly = false; });
+    }
+  });
 }
 
 async function handleImportBackup(file) {
@@ -2198,14 +2039,9 @@ document.addEventListener("click", (ev) => {
   else if (act === "refresh") refreshAll(true);
   else if (act === "open-spotlight") openSpotlight();
   else if (act === "open-custom") openCustomAppModal();
-  else if (act === "compose-page") showPageForm();
-  else if (act === "edit-page") openPageEditor(btn.dataset.app);
-  else if (act === "open-new-site") openNewSiteModal();
   else if (act === "open-install") openInstallModal(btn.dataset.tpl);
   else if (act === "submit-install") submitInstall(btn);
-  else if (act === "submit-new-site") submitNewSite();
   else if (act === "submit-custom") submitCustomApp();
-  else if (act === "edit-html") openPageEditor(btn.dataset.app, true);
   else if (act === "view-logs") openLogsModal(btn.dataset.app);
   else if (act === "view-cmd") openCommandModal(btn.dataset.app);
   else if (act === "copy-cmd") {
@@ -2216,8 +2052,7 @@ document.addEventListener("click", (ev) => {
   else if (act === "submit-reconfig") submitReconfigure(btn.dataset.app);
   else if (act === "trigger-import") { const inp = document.getElementById("importBackupInput"); inp.value = ""; inp.click(); }
   else if (act === "trigger-zip-deploy") { const inp = document.getElementById("deployZipInput"); inp.value = ""; inp.click(); }
-  else if (act === "submit-zip-deploy") submitZipDeploy();
-  else if (act === "trigger-zip-update") { _PENDING_ZIP_UPDATE_APP = btn.dataset.app; const inp = document.getElementById("updateZipInput"); inp.value = ""; inp.click(); }
+  else if (act === "trigger-zip-update") { const inp = document.getElementById("updateZipInput"); inp.dataset.app = btn.dataset.app; inp.value = ""; inp.click(); }
   else if (act === "copy-logs") {
     const txt = document.getElementById("logTerminal").textContent;
     copyText(txt).then(ok => showToast(ok ? "ログをコピーしました" : "コピーに失敗しました", ok ? "success" : "error"));
@@ -2276,7 +2111,7 @@ document.addEventListener("change", (ev) => {
   else if (el.dataset.change === "toggle-app") controlApp(el.dataset.app, el.checked ? "start" : "stop");
   else if (el.dataset.change === "import-backup") handleImportBackup(el.files && el.files[0]);
   else if (el.dataset.change === "deploy-zip-file") openZipDeployConfirm(el.files && el.files[0]);
-  else if (el.dataset.change === "update-zip-file") handleZipUpdateFile(el.files && el.files[0]);
+  else if (el.dataset.change === "update-zip-file") openZipDeployConfirm(el.files[0], el.dataset.app);
 });
 
 document.addEventListener("keydown", (ev) => {
@@ -2313,15 +2148,15 @@ async function bootstrap() {
   }, 10000);
 }
 
-const dz = document.getElementById("webZipDropzone");
-if (dz) {
-  ["dragenter", "dragover"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("dragover"); }));
-  ["dragleave", "drop"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("dragover"); }));
-  dz.addEventListener("drop", e => {
-    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (f) openZipDeployConfirm(f);
-  });
-}
+document.querySelectorAll("[data-zip-drop]").forEach(zone => {
+  for (const name of ["dragenter", "dragover", "dragleave", "drop"]) {
+    zone.addEventListener(name, event => {
+      event.preventDefault();
+      zone.classList.toggle("dragover", !zone.disabled && (name === "dragenter" || name === "dragover"));
+      if (name === "drop" && !zone.disabled) openZipDeployConfirm(event.dataTransfer.files[0]);
+    });
+  }
+});
 
 bootstrap();
 </script>

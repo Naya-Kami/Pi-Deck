@@ -2,34 +2,13 @@
 
 Raspberry Pi OS を主な対象にした自宅サーバー管理画面です。スマホや PC からコンテナの起動・停止、サイト公開、バックアップ、Tailscale の設定ができます。
 
-## Raspberry Pi に常設してスマホや別の PC から管理する
+## 使い始める方法を選ぶ
 
-Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オフライン版 `pideck-rpi-offline.zip` には Docker・Avahi の依存パッケージと、ARM64 の Nginx・Tailscale・Uptime Kuma が入っています。Trixie 以外や標準版 `pideck-rpi-server.zip` を使う場合は、セットアップが不足分をオンラインで取得します。Tailscale のアカウントへの接続や、アプリストアから追加するイメージの取得にはネット接続が必要です。[GitHub Releases](https://github.com/Naya-Kami/Pi-Deck/releases) · [標準版 ZIP](https://github.com/Naya-Kami/Pi-Deck/raw/refs/heads/main/pideck-rpi-server.zip)
-
-1. Raspberry Pi Imager で Raspberry Pi OS を書き込み、離れた PC から作業する場合は「リモートアクセス」で SSH を有効にします。Imager で設定したユーザー名とホスト名を使います。[Raspberry Pi Imager](https://www.raspberrypi.com/documentation/computers/imager.html)
-2. PC から ZIP を Pi に送って SSH で接続します。`USER` と `HOST` は自分の設定に置き換えてください。`HOST.local` が見つからない場合は Pi の LAN IP を使います。
-
-   ```sh
-   scp pideck-rpi-offline.zip USER@HOST.local:
-   ssh USER@HOST.local
-   ```
-
-3. Pi で展開してインストーラーを実行します。標準版を使う場合は、上と下のコマンドで ZIP 名を `pideck-rpi-server.zip` に置き換えます。既存の PiDeck の更新も同じ手順です。
-
-   ```sh
-   python3 -m zipfile -e ~/pideck-rpi-offline.zip ~/pideck-setup
-   sudo bash ~/pideck-setup/install-pideck.sh
-   ```
-
-4. 初回はインストーラーの最後に PiDeck のパスワードを設定します。端末なしでセットアップした場合など、あとから設定するときは次を実行します。
-
-   ```sh
-   sudo python3 /opt/pideck/server.py --init-password --data-dir /var/lib/pideck
-   ```
-
-5. 同じ LAN 内のスマホや PC のブラウザで `http://HOST.local:8090` を開き、設定したパスワードでログインします。ホーム上部の「コピー」か、設定の「自宅URLコピー」で `http://192.168.1.45:8090` のように、Pi の現在の LAN IP とポートを含む URL をコピーできます。
-
-SD カードを使って本体へファイルを渡す場合は、ZIP 内の **`pideck/` フォルダ**を `bootfs` にコピーします。Imager が作ったファイルはそのまま使い、Pi を起動してから SSH または Pi の端末で `sudo bash /boot/firmware/pideck/sd_card_boot/pideck-firstboot.sh` を実行します。そのあと手順4のコマンドでパスワードを設定します。
+| 使いたい環境 | 最初の操作 |
+| --- | --- |
+| 画面のある Linux PC・Raspberry Pi で試す | デスクトップ版をダブルクリックしてインストールします。[デスクトップ版の起動手順](#linux-デスクトップで-pideck-を開く) |
+| すでに管理画面を開いている | ホームの「ZIP を選んで公開」で、操作している端末のファイルを選びます。[最初のサイトを公開する](#初めて管理画面を開いたら) |
+| Raspberry Pi を常設してスマホから管理する | Raspberry Pi OS の準備と、本体での初回セットアップが必要です。[常設サーバーの導入手順](#raspberry-pi-に常設してスマホや別の-pc-から管理する) |
 
 ## Linux デスクトップで PiDeck を開く
 
@@ -47,10 +26,10 @@ SD カードを使って本体へファイルを渡す場合は、ZIP 内の **`
 
 ### 初めて管理画面を開いたら
 
-1. ホームの **「Web ページを作る」** を押します。すでにアプリがある場合は、左の「Webサーバー」から同じボタンを押せます。
-2. **タイトル**に「今週のお知らせ」、**本文**に「土曜日は10時に集合します。」など、表示したい文章を入力します。改行も使えます。「公開前に見え方を確認」で文章を読み返せます。
-3. **「ページを公開」→「ページを開く」** を押します。入力した文章がブラウザに表示されたら完了です。ページは同じネットワークの端末からも開ける場合があります。
-4. 書き直すときは、ホームの対象ページで **「ページを編集」→「変更を保存」** を押します。同じアドレスで内容が更新されます。
+1. **公開したいサイトの ZIP を、自分のパソコンに用意します。** サイトの作成ツールから書き出した ZIP も使えます。中には最初のページ（`index.html` または `index.htm`）と、サイトで使うファイルを入れてください。
+2. パソコンのブラウザで PiDeck を開き、ホームの **「ZIP を選んで公開」** を押します。開いたファイル選択画面で、そのパソコンに保存した ZIP を選びます。ボタンにファイルをドロップしても選べます。
+3. ファイル名を確認して **「公開する」** を押します。選んだ ZIP が PiDeck 本体に送られます。完了画面の **「サイトを開く」** で公開結果を確認します。
+4. 差し替えるときは、ホームの対象サイトで **「ZIP で更新」** を押し、自分のパソコンから新しい ZIP を選んで **「差し替えて更新」** を押します。前と同じアドレスで新しい内容が開きます。
 
 ### GitHub の「Code → Download ZIP」で保存した場合
 
@@ -86,6 +65,35 @@ python3 pideck-rpi-server.zip
 | アプリが動かない | 「コンテナ管理」→ 対象アプリの「ログ」で直近120行を確認できます。「再読込」で最新分を取得し、キーワードで絞り込めます。 |
 | PiDeck 自体の起動状況を知りたい | デスクトップ版はホームフォルダーの `~/.local/state/pideck/startup.log`（標準の保存先）、ZIP 版は起動した端末を確認します。下のインストーラーで導入した場合は Pi の端末で `journalctl -u pideck.service -n 50 --no-pager`、初回セットアップの記録は `sudo tail -n 50 /var/log/pideck-firstboot.log` で見られます。 |
 
+## Raspberry Pi に常設してスマホや別の PC から管理する
+
+Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オフライン版 `pideck-rpi-offline.zip` には Docker・Avahi の依存パッケージと、ARM64 の Nginx・Tailscale・Uptime Kuma が入っています。Trixie 以外や標準版 `pideck-rpi-server.zip` を使う場合は、セットアップが不足分をオンラインで取得します。Tailscale のアカウントへの接続や、アプリストアから追加するイメージの取得にはネット接続が必要です。[GitHub Releases](https://github.com/Naya-Kami/Pi-Deck/releases) · [標準版 ZIP](https://github.com/Naya-Kami/Pi-Deck/raw/refs/heads/main/pideck-rpi-server.zip)
+
+1. Raspberry Pi Imager で Raspberry Pi OS を書き込み、離れた PC から作業する場合は「リモートアクセス」で SSH を有効にします。Imager で設定したユーザー名とホスト名を使います。[Raspberry Pi Imager](https://www.raspberrypi.com/documentation/computers/imager.html)
+2. PC から ZIP を Pi に送って SSH で接続します。`USER` と `HOST` は自分の設定に置き換えてください。`HOST.local` が見つからない場合は Pi の LAN IP を使います。
+
+   ```sh
+   scp pideck-rpi-offline.zip USER@HOST.local:
+   ssh USER@HOST.local
+   ```
+
+3. Pi で展開してインストーラーを実行します。標準版を使う場合は、上と下のコマンドで ZIP 名を `pideck-rpi-server.zip` に置き換えます。既存の PiDeck の更新も同じ手順です。
+
+   ```sh
+   python3 -m zipfile -e ~/pideck-rpi-offline.zip ~/pideck-setup
+   sudo bash ~/pideck-setup/install-pideck.sh
+   ```
+
+4. 初回はインストーラーの最後に PiDeck のパスワードを設定します。端末なしでセットアップした場合など、あとから設定するときは次を実行します。
+
+   ```sh
+   sudo python3 /opt/pideck/server.py --init-password --data-dir /var/lib/pideck
+   ```
+
+5. 同じ LAN 内のスマホや PC のブラウザで `http://HOST.local:8090` を開き、設定したパスワードでログインします。ホームの「本体とネットワーク」にある「コピー」か、設定の「自宅URLコピー」で `http://192.168.1.45:8090` のように、Pi の現在の LAN IP とポートを含む URL をコピーできます。
+
+SD カードを使って本体へファイルを渡す場合は、ZIP 内の **`pideck/` フォルダ**を `bootfs` にコピーします。Imager が作ったファイルはそのまま使い、Pi を起動してから SSH または Pi の端末で `sudo bash /boot/firmware/pideck/sd_card_boot/pideck-firstboot.sh` を実行します。そのあと手順4のコマンドでパスワードを設定します。
+
 ## 管理画面でできること
 
 | やりたいこと | 管理画面の操作 |
@@ -93,8 +101,7 @@ python3 pideck-rpi-server.zip
 | アプリを追加する | 「アプリストア」→ 対象アプリの「インストール」→「インストールして起動」 |
 | アプリを起動・停止・再起動する | ホームのアプリカードにあるスイッチで起動・停止。「コンテナ管理」には「起動」または「停止」と「再起動」があります。 |
 | アプリの設定やログを見る | アプリの「設定」で表示名や公開ポート、表示されている環境変数を変更できます。Tailscale の設定には Exit Node の項目があります。「ログ」で実行ログを確認できます。 |
-| 文章からページを作る・書き直す | 「Webサーバー」→「Web ページを作る」。公開後はアプリカードの「ページを編集」から変更できます。 |
-| 手元のサイトを ZIP で公開・更新する | 「Webサーバー」で ZIP を選び、公開ポートを決めます。[ZIP から最初の Web サイトを公開する](#zip-から最初の-web-サイトを公開する) |
+| パソコンの ZIP を公開・更新する | ホームの「ZIP を選んで公開」。公開済みのサイトは、そのカードの「ZIP で更新」から差し替えます。[ZIP の中身と公開設定](#zip-から最初の-web-サイトを公開する) |
 | 配布ファイルと実行環境を確認する | 「設定」→「必要ファイルを確認」。不足や内容の違いがある場合は「入手方法」から配布元や導入方法を確認できます。 |
 | 初期アプリの導入をやり直す | 「設定」→「セットアップと必要ファイル」で失敗理由を確認し、対象の「再試行」を押します。 |
 
@@ -104,12 +111,11 @@ Wi-Fi が切れたときは画面に「再接続」が表示され、PiDeck は�
 
 ### ZIP から最初の Web サイトを公開する
 
-1. `index.html`（または `index.htm`）と、ページで使う CSS・JavaScript・画像を、フォルダー構成を保ったまま ZIP にまとめます。
-2. PiDeck の「Webサーバー」で「ZIPからサイト公開」を押すか、ZIP を画面にドラッグ＆ドロップします。
-3. サイト識別名と空いている公開ポートを確認して「展開して公開する」を押します。
-4. サイトのカードにある「開く」で表示を確認します。公開ポートに `8085` を選んだ場合、同じ LAN の端末から `http://HOST.local:8085` で開けます。`8090` は PiDeck の管理画面用です。
+ZIP は 25 MiB までで、展開後は合計 50 MiB・500 ファイルまでです。`index.html` または `index.htm` を一番上に置き、サイトで使う CSS・JavaScript・画像のフォルダー構成を保ちます。サイトを入れたフォルダーを一つ丸ごと圧縮する方法にも対応しています。
 
-サイト全体を差し替えるときは、必要なファイルをすべて含む新しい ZIP を作り、同じカードの「ZIP更新」からアップロードします。独自の HTML を編集するときは、対象のカードで「ページを編集」→「HTML編集」を選びます。サイトが開かない場合は、カードの稼働状態と「ログ」を確認してください。
+ホームまたは「Webサーバー」の **「ZIP を選んで公開」** でファイルを選びます。公開先の識別名と空きポートは PiDeck が決めます。自分で指定する場合だけ、公開前に「詳細設定（任意）」を開きます。たとえば `8085` 番に公開したサイトは、同じ LAN の端末から `http://HOST.local:8085` で開けます。
+
+公開したサイトの内容を更新するときは、必要なファイルをすべて含めた新しい ZIP を使ってください。サイトが開けない場合は、カードの稼働状態と「ログ」を確認できます。
 
 ## バックアップとデータ移行
 

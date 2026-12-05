@@ -359,6 +359,7 @@ class ContainerRuntime:
         static_html: Optional[str] = None,
         *,
         tailscale_exit_node: Optional[bool] = None,
+        auto_port: bool = False,
         start: bool = True,
     ) -> Dict[str, Any]:
         with self._lock:
@@ -378,6 +379,8 @@ class ContainerRuntime:
                 accent = tpl["accent"]
                 volumes = list(tpl.get("volumes", []))
                 extra_ports = [dict(ep) for ep in tpl.get("extra_ports", [])]
+                if auto_port and port is None and host_port:
+                    host_port = self._free_port(host_port, extra_ports)
                 cap_add = list(tpl.get("cap_add", []))
                 devices = list(tpl.get("devices", []))
                 sysctls = dict(tpl.get("sysctls", {}))
@@ -726,23 +729,37 @@ class ContainerRuntime:
                 for entry in incoming.rglob("*"):
                     entry.chmod(0o755 if entry.is_dir() else 0o644)
                 has_index = (incoming / "index.html").is_file() or (incoming / "index.htm").is_file()
+                if not has_index:
+                    raise ValueError("最初のページが見つかりません。index.html または index.htm と、サイトに必要なファイルを一緒に ZIP にまとめてください。")
                 ContainerRuntime._publish_site(incoming, target_dir)
             return {"files_extracted": len(members), "has_index": has_index, "unwrapped_dir": strip_prefix}
 
     def deploy_site_zip(
         self,
-        name: str,
+        name: Optional[str],
         zip_bytes: bytes,
         port: Optional[int] = None,
         display_name: Optional[str] = None,
+        *,
+        request_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Deploy a brand-new Nginx static website directly from an uploaded ZIP archive."""
         with self._lock:
-            raw_clean = sanitize_name(name)
-            app_name = raw_clean if raw_clean.startswith("site-") else f"site-{raw_clean}"
+            if name is None and request_id is not None:
+                if not re.fullmatch("[0-9a-f]{32}", request_id):
+                    raise ValueError("ZIP ファイルをもう一度選んでください。")
+                app_name = f"site-{request_id}"
+                if (self.apps_dir / app_name).exists():
+                    raise ValueError("この公開操作の保存先があります。一覧を確認してから、必要なら ZIP を選び直してください。")
+            else:
+                raw_clean = sanitize_name(name or "my-site")
+                app_name = raw_clean if raw_clean.startswith("site-") else f"site-{raw_clean}"
+                app_name = sanitize_name(app_name)
             if app_name in self._state["apps"]:
-                raise ValueError(f"「{app_name}」はすでに存在します。更新する場合は「ZIP更新」を使ってください。")
+                raise ValueError(f"「{app_name}」はすでに存在します。更新する場合は「ZIP で更新」を使ってください。")
 
+            if port is None:
+                port = self._free_port(8085)
             app_dir = self.apps_dir / app_name
             web_dir = app_dir / "html"
             retained_app = app_dir.exists()
@@ -760,8 +777,8 @@ class ContainerRuntime:
                     template_id="nginx",
                     name=app_name,
                     image=None,
-                    port=port if port is not None else 8085,
-                    display_name=display_name or f"Webサイト: {raw_clean}",
+                    port=port,
+                    display_name=display_name or f"Webサイト: {app_name.removeprefix('site-')}",
                 )
             except Exception:
                 if web_dir.exists():
@@ -796,6 +813,14 @@ class ContainerRuntime:
             self._save_state()
             return {"name": clean, **meta}
 
+    def _free_port(self, start: int, extra_ports: Iterable[dict] = ()) -> int:
+        used = set(self._used_ports())
+        used.update(entry["host"] for entry in extra_ports)
+        for port in range(max(start, self._unprivileged_port_start()), 65536):
+            if port not in used and not self._is_host_port_busy(port):
+                return port
+        raise RuntimeError("公開に使える空きポートがありません。")
+
     def create_page(self, fields: dict, request_id: str) -> Dict[str, Any]:
         source = render_page(fields)
         if not isinstance(request_id, str) or not re.fullmatch("[0-9a-f]{32}", request_id):
@@ -805,15 +830,10 @@ class ContainerRuntime:
             existing = self._state["apps"].get(name)
             if existing:
                 if self.get_site_html(name) != source:
-                    raise PageChanged("このページは作成済みです。ホームの「ページを編集」から変更してください。")
+                    raise PageChanged("このページは作成済みです。ホームで公開済みのページを確認してください。")
                 return self._public_record(existing)
             self.require_engine()
-            used = self._used_ports()
-            for port in range(max(8085, self._unprivileged_port_start()), 65536):
-                if port not in used and not self._is_host_port_busy(port):
-                    break
-            else:
-                raise RuntimeError("ページを公開できる空きポートがありません。")
+            port = self._free_port(8085)
             try:
                 (self.apps_dir / name).mkdir()
             except FileExistsError:
