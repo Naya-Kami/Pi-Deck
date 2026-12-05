@@ -2,15 +2,13 @@
 
 ## 作業一覧
 
-- [ ] Raspberry Pi OS 64-bit 向けに、Uptime Kuma を含む初期アプリと、可能な範囲で OS 側の依存パッケージを同梱する。
-- [ ] 初回起動と手動確認で必要ファイルを照合する。意図的にファイルが足りない状態も確認し、配布元と復旧方法が表示されるようにする。
 - [ ] 確認済みの内容だけを使用手順にまとめ、GitHub 上の案内とダウンロードできる配布物を照合する。
 
 Raspberry Pi OS を主な対象にした自宅サーバー管理画面です。スマホや PC からコンテナの起動・停止、サイト公開、バックアップ、Tailscale の設定ができます。
 
 ## Raspberry Pi に常設してスマホや別の PC から管理する
 
-Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オフライン版 `pideck-rpi-offline.zip` には Docker・Avahi の依存パッケージと、ARM64 の Nginx・Tailscale・Uptime Kuma を同梱しています。Trixie 以外や標準版 `pideck-rpi-server.zip` を使う場合は、セットアップが不足分をオンラインで取得します。Tailscale のアカウントへの接続や、アプリストアから追加するイメージの取得にはネット接続が必要です。[GitHub Releases](https://github.com/Naya-Kami/Pi-Deck/releases) · [標準版 ZIP](https://github.com/Naya-Kami/Pi-Deck/raw/refs/heads/main/pideck-rpi-server.zip)
+Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オフライン版 `pideck-rpi-offline.zip` には Docker・Avahi の依存パッケージと、ARM64 の Nginx・Tailscale・Uptime Kuma が入っています。Trixie 以外や標準版 `pideck-rpi-server.zip` を使う場合は、セットアップが不足分をオンラインで取得します。Tailscale のアカウントへの接続や、アプリストアから追加するイメージの取得にはネット接続が必要です。[GitHub Releases](https://github.com/Naya-Kami/Pi-Deck/releases) · [標準版 ZIP](https://github.com/Naya-Kami/Pi-Deck/raw/refs/heads/main/pideck-rpi-server.zip)
 
 1. Raspberry Pi Imager で Raspberry Pi OS を書き込み、離れた PC から作業する場合は「リモートアクセス」で SSH を有効にします。Imager で設定したユーザー名とホスト名を使います。[Raspberry Pi Imager](https://www.raspberrypi.com/documentation/computers/imager.html)
 2. PC から ZIP を Pi に送って SSH で接続します。`USER` と `HOST` は自分の設定に置き換えてください。`HOST.local` が見つからない場合は Pi の LAN IP を使います。
@@ -33,7 +31,7 @@ Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オ�
    sudo python3 /opt/pideck/server.py --init-password --data-dir /var/lib/pideck
    ```
 
-5. 同じ LAN 内のブラウザで `http://HOST.local:8090` を開き、設定したパスワードでログインします。ホーム上部の「コピー」か、設定の「自宅URLコピー」で、Pi の LAN IP とポートを含む URL をコピーできます。
+5. 同じ LAN 内のスマホや PC のブラウザで `http://HOST.local:8090` を開き、設定したパスワードでログインします。ホーム上部の「コピー」か、設定の「自宅URLコピー」で `http://192.168.1.45:8090` のように、Pi の現在の LAN IP とポートを含む URL をコピーできます。
 
 SD カードを使って本体へファイルを渡す場合は、ZIP 内の **`pideck/` フォルダ**を `bootfs` にコピーします。Imager が作ったファイルはそのまま使い、Pi を起動してから SSH または Pi の端末で `sudo bash /boot/firmware/pideck/sd_card_boot/pideck-firstboot.sh` を実行します。そのあと手順4のコマンドでパスワードを設定します。
 
@@ -104,7 +102,7 @@ python3 pideck-rpi-server.zip
 | 配布ファイルと実行環境を確認する | 「設定」→「必要ファイルを確認」。不足や内容の違いがある場合は「入手方法」から配布元や導入方法を確認できます。 |
 | 初期アプリの導入をやり直す | 「設定」→「セットアップと必要ファイル」で失敗理由を確認し、対象の「再試行」を押します。 |
 
-初回セットアップとサービス起動時に、配布ファイル、同梱イメージ、OS 用パッケージを SHA-256 で照合します。管理画面を開けないときは、展開した ZIP の `bash ~/pideck-setup/install-pideck.sh --check` で不足・破損したファイルと入手先を確認できます。同じ版の ZIP を空のフォルダに展開してやり直してください。セットアップのログは `/var/log/pideck-firstboot.log`、起動時のログは `sudo journalctl -u pideck.service -n 50` で確認できます。[配布元のリポジトリ](https://github.com/Naya-Kami/Pi-Deck)
+初回セットアップと毎回の起動時に、配布に含まれるアプリファイル、同梱イメージ、OS 用パッケージを SHA-256 で照合します。管理画面を開けないときは `bash ~/pideck-setup/install-pideck.sh --check` で展開済み ZIP を、`sudo bash /opt/pideck/check-release.sh` で Pi に導入済みのファイルを確認できます。不足や破損が表示されたら、表示先から同じ版の ZIP を取得し、空のフォルダーへ展開してインストールし直してください。セットアップのログは `/var/log/pideck-firstboot.log`、起動時のログは `sudo journalctl -u pideck.service -n 50` で確認できます。[配布元のリポジトリ](https://github.com/Naya-Kami/Pi-Deck)
 
 Wi-Fi が切れたときは画面に「再接続」が表示され、PiDeck は自動でも接続を試します。Pi の LAN IP が変わって古い URL が開かない場合は、`HOST.local` または新しい LAN IP で開き直してください。
 
@@ -141,6 +139,7 @@ ZIP を展開したディレクトリで実行します。
 ```sh
 python3 pideck/tests/test_e2e.py
 python3 pideck/tests/test_delivery.py
+python3 pideck/tests/test_page_editor.py
 python3 pideck/tests/test_nginx_live.py
 ```
 

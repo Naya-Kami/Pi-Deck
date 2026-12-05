@@ -1,0 +1,2329 @@
+<!doctype html>
+<html lang="ja" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="PiDeck" />
+<meta name="theme-color" content="#f5f5f7" />
+<title>PiDeck — Raspberry Pi サーバー管理</title>
+<style>
+  :root {
+    --bg: #f5f5f7;
+    --bg-elevated: rgba(255, 255, 255, 0.86);
+    --bg-card: #ffffff;
+    --bg-sidebar: rgba(246, 246, 249, 0.8);
+    --bg-input: #f2f2f7;
+    --text: #1d1d1f;
+    --text-secondary: #6e6e73;
+    --text-tertiary: #8e8e93;
+    --border: rgba(0, 0, 0, 0.08);
+    --border-strong: rgba(0, 0, 0, 0.14);
+    --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.04);
+    --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.08);
+    --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.16);
+    --blue: #007aff;
+    --green: #34c759;
+    --orange: #ff9500;
+    --red: #ff3b30;
+    --indigo: #5856d6;
+    --teal: #30b0c7;
+    --purple: #af52de;
+    --sidebar-active: rgba(0, 122, 255, 0.12);
+    --radius-card: 20px;
+    --radius-btn: 12px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+            "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  [data-theme="dark"] {
+    --bg: #000000;
+    --bg-elevated: rgba(28, 28, 30, 0.84);
+    --bg-card: #1c1c1e;
+    --bg-sidebar: rgba(28, 28, 30, 0.8);
+    --bg-input: #2c2c2e;
+    --text: #f5f5f7;
+    --text-secondary: #a1a1a6;
+    --text-tertiary: #8e8e93;
+    --border: rgba(255, 255, 255, 0.1);
+    --border-strong: rgba(255, 255, 255, 0.18);
+    --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
+    --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.65);
+    --blue: #0a84ff;
+    --green: #30d158;
+    --orange: #ff9f0a;
+    --red: #ff453a;
+    --indigo: #5e5ce6;
+    --teal: #40c8e0;
+    --purple: #bf5af2;
+    --sidebar-active: rgba(10, 132, 255, 0.22);
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    font-family: var(--font);
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    transition: background 0.25s ease, color 0.25s ease;
+  }
+
+  /* Apple Ambient Mesh Wallpaper & Liquid Glass Surfaces */
+  body {
+    background:
+      radial-gradient(circle at 12% 14%, rgba(0, 122, 255, 0.14), transparent 38%),
+      radial-gradient(circle at 86% 18%, rgba(88, 86, 214, 0.12), transparent 40%),
+      radial-gradient(circle at 74% 85%, rgba(48, 176, 199, 0.12), transparent 42%),
+      var(--bg);
+    background-attachment: fixed;
+  }
+  [data-theme="dark"] body {
+    background:
+      radial-gradient(circle at 15% 15%, rgba(10, 132, 255, 0.18), transparent 40%),
+      radial-gradient(circle at 85% 20%, rgba(94, 92, 230, 0.18), transparent 42%),
+      radial-gradient(circle at 60% 88%, rgba(48, 209, 88, 0.1), transparent 40%),
+      #050507;
+    background-attachment: fixed;
+  }
+  .card, .settings-group {
+    background: var(--bg-elevated);
+    backdrop-filter: blur(26px) saturate(190%);
+    -webkit-backdrop-filter: blur(26px) saturate(190%);
+  }
+  .content { padding-bottom: 108px; }
+
+  /* Control Center Quick Tiles */
+  .cc-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .cc-tile {
+    display: flex; align-items: center; gap: 13px;
+    padding: 15px 18px; border-radius: 20px;
+    background: var(--bg-elevated);
+    backdrop-filter: blur(24px) saturate(190%);
+    -webkit-backdrop-filter: blur(24px) saturate(190%);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
+    cursor: pointer; text-align: left; color: var(--text); font-family: var(--font);
+    transition: transform 0.18s cubic-bezier(0.25, 1, 0.5, 1), box-shadow 0.18s ease;
+  }
+  .cc-tile:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+  .cc-icon {
+    width: 40px; height: 40px; border-radius: 12px;
+    display: grid; place-items: center; color: #fff; flex-shrink: 0;
+  }
+  .cc-icon svg { width: 20px; height: 20px; }
+  .cc-label { font-size: 12px; color: var(--text-secondary); font-weight: 600; }
+  .cc-val { font-size: 15px; font-weight: 700; margin-top: 2px; }
+
+  /* macOS Floating Glass Dock */
+  .mac-dock-wrap {
+    position: fixed;
+    left: 260px; right: 0; bottom: 16px;
+    display: flex; justify-content: center;
+    pointer-events: none;
+    z-index: 30;
+  }
+  .mac-dock {
+    pointer-events: auto;
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 8px 12px;
+    border-radius: 22px;
+    background: var(--bg-elevated);
+    backdrop-filter: blur(28px) saturate(200%);
+    -webkit-backdrop-filter: blur(28px) saturate(200%);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.16);
+  }
+  .dock-btn {
+    position: relative;
+    width: 44px; height: 44px; border-radius: 13px;
+    border: none; cursor: pointer; color: #fff;
+    display: grid; place-items: center;
+    transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+  }
+  .dock-btn svg { width: 21px; height: 21px; }
+  .dock-btn:hover { transform: translateY(-6px) scale(1.12); box-shadow: 0 10px 20px rgba(0, 0, 0, 0.22); }
+  .dock-btn::after {
+    content: "";
+    position: absolute; bottom: -6px; left: 50%; transform: translateX(-50%);
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--text); opacity: 0; transition: opacity 0.15s ease;
+  }
+  .dock-btn.active::after { opacity: 0.85; }
+  .dock-sep { width: 1px; height: 28px; background: var(--border-strong); margin: 0 2px; }
+
+  @media (max-width: 960px) { .cc-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 768px) {
+    .mac-dock-wrap { left: 0; bottom: 10px; }
+    .mac-dock { gap: 5px; padding: 7px 9px 11px; max-width: calc(100vw - 16px); overflow-x: auto; }
+    .dock-btn { width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0; }
+    .dock-btn svg { width: 18px; height: 18px; }
+    .dock-sep { height: 22px; margin: 0 1px; }
+    .topbar { padding: 12px 14px; gap: 8px; }
+    .page-title { font-size: 17px; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-actions { gap: 6px; flex-shrink: 0; }
+    .spotlight-trigger { display: none; }
+    .topbar-refresh-btn { display: none; }
+    .topbar-add-btn { padding: 7px 11px; font-size: 12.5px; }
+  }
+
+  .shell { display: flex; min-height: 100vh; }
+
+  .sidebar {
+    width: 260px;
+    flex-shrink: 0;
+    background: var(--bg-sidebar);
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    border-right: 1px solid var(--border);
+    padding: 20px 14px;
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    z-index: 20;
+  }
+
+  .brand { display: flex; align-items: center; gap: 12px; padding: 6px 10px 18px; }
+  .brand-icon {
+    width: 38px; height: 38px; border-radius: 11px;
+    background: linear-gradient(145deg, #007aff, #5856d6);
+    display: grid; place-items: center; color: #fff;
+    box-shadow: 0 6px 16px rgba(0, 122, 255, 0.32); flex-shrink: 0;
+  }
+  .brand-title { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
+  .brand-sub { font-size: 11px; color: var(--text-secondary); font-weight: 500; }
+
+  .nav-group-label {
+    font-size: 11px; font-weight: 600; color: var(--text-tertiary);
+    text-transform: uppercase; letter-spacing: 0.04em; padding: 12px 12px 6px;
+  }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 10px 12px; border: none; background: transparent;
+    color: var(--text); font-family: var(--font); font-size: 14px; font-weight: 500;
+    border-radius: 11px; cursor: pointer; text-align: left;
+    transition: background 0.16s ease, color 0.16s ease; margin-bottom: 2px;
+  }
+  .nav-item:hover { background: var(--border); }
+  .nav-item.active { background: var(--sidebar-active); color: var(--blue); font-weight: 600; }
+  .nav-item svg { width: 18px; height: 18px; flex-shrink: 0; }
+  .nav-badge {
+    margin-left: auto; font-size: 11px; font-weight: 600;
+    padding: 2px 7px; border-radius: 999px; background: var(--border); color: var(--text-secondary);
+  }
+  .nav-item.active .nav-badge { background: var(--blue); color: #fff; }
+
+  .sidebar-footer {
+    margin-top: auto; padding-top: 14px; border-top: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .status-pill {
+    display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+    border-radius: 12px; background: var(--bg-card); border: 1px solid var(--border);
+    font-size: 12px; color: var(--text-secondary);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
+  .dot.stopped { background: var(--text-tertiary); }
+
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+  .topbar {
+    position: sticky; top: 0; z-index: 15;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 14px 28px;
+    background: var(--bg-elevated);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .menu-btn {
+    display: none; width: 36px; height: 36px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--bg-card); color: var(--text);
+    cursor: pointer; place-items: center;
+  }
+  .page-title { margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -0.025em; white-space: nowrap; }
+  .topbar-actions { display: flex; align-items: center; gap: 8px; }
+
+  .spotlight-trigger {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 7px 12px; border-radius: 11px;
+    background: var(--bg-input); border: 1px solid var(--border);
+    color: var(--text-secondary); font-size: 13px; cursor: pointer;
+    min-width: 170px; justify-content: space-between;
+  }
+  .spotlight-trigger:hover { border-color: var(--border-strong); color: var(--text); }
+  .kbd {
+    font-family: var(--mono); font-size: 11px; padding: 2px 6px;
+    border-radius: 6px; background: var(--bg-card); border: 1px solid var(--border);
+  }
+
+  .content { padding: 24px 28px 48px; max-width: 1240px; width: 100%; margin: 0 auto; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 9px 16px; border-radius: var(--radius-btn);
+    border: 1px solid var(--border); background: var(--bg-card); color: var(--text);
+    font-family: var(--font); font-size: 13.5px; font-weight: 600; cursor: pointer;
+    transition: transform 0.12s ease, opacity 0.15s ease, background 0.15s ease;
+    text-decoration: none; white-space: nowrap;
+  }
+  .btn:hover { opacity: 0.88; }
+  .btn:active { transform: scale(0.97); }
+  .btn-primary { background: var(--blue); border-color: transparent; color: #fff; }
+  .btn-danger { background: rgba(255, 59, 48, 0.12); border-color: transparent; color: var(--red); }
+  .btn-soft { background: var(--bg-input); border-color: transparent; }
+  .btn-sm { padding: 6px 11px; font-size: 12.5px; border-radius: 10px; }
+  .btn-icon { width: 36px; height: 36px; padding: 0; border-radius: 10px; }
+
+  .card {
+    background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: var(--radius-card); padding: 20px; box-shadow: var(--shadow-sm);
+  }
+  .section-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin: 26px 0 14px; flex-wrap: wrap;
+  }
+  .section-head:first-child { margin-top: 0; }
+  .section-title { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.015em; }
+  .section-sub { margin: 2px 0 0; font-size: 13px; color: var(--text-secondary); }
+
+  .host-banner {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 16px; padding: 20px 24px; border-radius: 22px;
+    background: linear-gradient(135deg, rgba(0, 122, 255, 0.1), rgba(88, 86, 214, 0.08));
+    border: 1px solid var(--border); margin-bottom: 18px;
+  }
+  .host-info h2 { margin: 0 0 6px; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+  .host-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12.5px; color: var(--text-secondary); }
+  .meta-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px; border-radius: 999px;
+    background: var(--bg-card); border: 1px solid var(--border); font-weight: 500;
+  }
+
+  .metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+  .metric-card { display: flex; align-items: center; gap: 14px; padding: 18px; }
+  .ring-wrap { position: relative; width: 60px; height: 60px; flex-shrink: 0; }
+  .ring-wrap svg { transform: rotate(-90deg); width: 60px; height: 60px; }
+  .ring-bg { fill: none; stroke: var(--bg-input); stroke-width: 6.5; }
+  .ring-fg { fill: none; stroke-width: 6.5; stroke-linecap: round; transition: stroke-dashoffset 0.5s ease; }
+  .ring-label { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12.5px; font-weight: 700; }
+  .metric-title { font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+  .metric-value { font-size: 18px; font-weight: 700; margin-top: 2px; letter-spacing: -0.02em; }
+  .metric-sub { font-size: 11.5px; color: var(--text-tertiary); margin-top: 2px; }
+
+  /* Sparkline Card */
+  .spark-card {
+    margin-top: 16px; padding: 16px 20px; display: flex; align-items: center;
+    justify-content: space-between; gap: 18px; flex-wrap: wrap;
+  }
+  .spark-svg { width: 100%; max-width: 520px; height: 54px; display: block; }
+
+  .apps-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+  .app-card {
+    display: flex; flex-direction: column; gap: 13px;
+    transition: transform 0.16s ease, box-shadow 0.16s ease;
+  }
+  .app-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+  .app-top { display: flex; align-items: center; gap: 13px; }
+  .squircle {
+    width: 48px; height: 48px; border-radius: 14px;
+    display: grid; place-items: center; color: #fff; flex-shrink: 0;
+    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.14);
+  }
+  .squircle svg { width: 24px; height: 24px; }
+  .app-title { font-size: 15.5px; font-weight: 700; letter-spacing: -0.015em; }
+  .app-sub { font-size: 12px; color: var(--text-secondary); margin-top: 2px; display: flex; align-items: center; gap: 6px; }
+  .app-desc { font-size: 13px; line-height: 1.5; color: var(--text-secondary); margin: 0; flex: 1; }
+  .app-footer {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); flex-wrap: wrap;
+  }
+
+  .switch { position: relative; display: inline-block; width: 44px; height: 26px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute; cursor: pointer; inset: 0;
+    background: var(--border-strong); border-radius: 999px; transition: background 0.2s ease;
+  }
+  .slider::before {
+    content: ""; position: absolute; height: 22px; width: 22px; left: 2px; top: 2px;
+    background: #fff; border-radius: 50%; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
+    transition: transform 0.2s cubic-bezier(0.3, 1.3, 0.5, 1);
+  }
+  .switch input:checked + .slider { background: var(--green); }
+  .switch input:checked + .slider::before { transform: translateX(18px); }
+
+  .segmented {
+    display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px;
+    border-radius: 13px; background: var(--bg-input); margin-bottom: 18px;
+  }
+  .seg-btn {
+    border: none; background: transparent; color: var(--text-secondary);
+    font-family: var(--font); font-size: 13px; font-weight: 600;
+    padding: 7px 14px; border-radius: 9px; cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  }
+  .seg-btn.active { background: var(--bg-card); color: var(--text); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08); }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px;
+  }
+  .badge-green { background: rgba(52, 199, 89, 0.14); color: var(--green); }
+  .badge-blue { background: rgba(0, 122, 255, 0.14); color: var(--blue); }
+  .badge-orange { background: rgba(255, 149, 0, 0.16); color: var(--orange); }
+  .badge-red { background: rgba(255, 59, 48, 0.14); color: var(--red); }
+
+  .settings-group {
+    background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: var(--radius-card); overflow: hidden; margin-bottom: 18px;
+  }
+  .settings-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 16px; padding: 15px 20px; border-bottom: 1px solid var(--border);
+  }
+  .settings-row:last-child { border-bottom: none; }
+  .settings-label { font-size: 14.5px; font-weight: 600; }
+  .settings-hint { font-size: 12.5px; color: var(--text-secondary); margin-top: 2px; }
+
+  .steps-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+  .step-card { padding: 16px; }
+  .step-num {
+    width: 26px; height: 26px; border-radius: 999px; background: var(--sidebar-active);
+    color: var(--blue); display: grid; place-items: center; font-weight: 700; font-size: 13px; margin-bottom: 8px;
+  }
+
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 12.5px; font-weight: 600; color: var(--text-secondary); margin-bottom: 6px; }
+  .input, .textarea {
+    width: 100%; padding: 10px 13px; border-radius: 11px;
+    border: 1px solid var(--border-strong); background: var(--bg-input); color: var(--text);
+    font-family: var(--font); font-size: 14px; outline: none; transition: border-color 0.15s ease;
+  }
+  .page-preview { margin-top: .75rem; padding: 1.5rem; border-top: 5px solid #28665c; background: white; color: #222e36; overflow-wrap: anywhere; }
+  .page-preview h2 { margin: 0 0 1rem; }
+  .page-preview p { margin: 0; white-space: pre-wrap; line-height: 1.85; }
+  .input:focus, .textarea:focus { border-color: var(--blue); }
+  .textarea { font-family: var(--mono); font-size: 12.5px; min-height: 150px; resize: vertical; }
+  .port-warn { font-size: 12px; color: var(--red); margin-top: 5px; font-weight: 600; }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.42);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    display: none; align-items: center; justify-content: center; padding: 20px; z-index: 60;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: 100%; max-width: 560px; max-height: 88vh; overflow-y: auto;
+    background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: 24px; padding: 24px; box-shadow: var(--shadow-lg);
+    animation: popIn 0.18s ease;
+  }
+  @keyframes popIn { from { opacity: 0; transform: scale(0.96) translateY(8px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+  .modal-title { margin: 0; font-size: 18px; font-weight: 700; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+
+  .terminal {
+    background: #141416; color: #e5e5ea; border-radius: 14px;
+    padding: 14px 16px; font-family: var(--mono); font-size: 12px; line-height: 1.6;
+    max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+  }
+
+  .spotlight-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 12px; border-radius: 12px; cursor: pointer; border: none;
+    background: transparent; width: 100%; text-align: left; color: var(--text); font-family: var(--font);
+  }
+  .spotlight-item:hover { background: var(--bg-input); }
+
+  /* Non-intrusive Tap-Through Toasts (pointer-events: none) */
+  .toast-stack {
+    position: fixed; top: 18px; right: 20px; z-index: 90;
+    display: flex; flex-direction: column; gap: 8px;
+    pointer-events: none; max-width: 340px;
+  }
+  .toast {
+    pointer-events: none; background: var(--bg-elevated);
+    backdrop-filter: blur(18px) saturate(180%); -webkit-backdrop-filter: blur(18px) saturate(180%);
+    color: var(--text); border: 1px solid var(--border-strong);
+    border-radius: 14px; padding: 11px 16px; font-size: 13px; font-weight: 600;
+    box-shadow: var(--shadow-md); display: flex; align-items: center; gap: 9px;
+    animation: slideDown 0.2s ease;
+  }
+  @keyframes slideDown { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+
+  .drawer-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.35); z-index: 19; }
+  @media (max-width: 960px) {
+    .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .steps-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 768px) {
+    .sidebar { position: fixed; left: -280px; transition: left 0.22s ease; }
+    .sidebar.open { left: 0; }
+    .drawer-backdrop.open { display: block; }
+    .menu-btn { display: grid; }
+    .topbar { padding: 14px 16px; }
+    .content { padding: 18px 16px 40px; }
+    .spotlight-trigger { min-width: auto; }
+    .spotlight-trigger span:first-child { display: none; }
+    .toast-stack { left: 16px; right: 16px; max-width: none; }
+  }
+  @media (max-width: 480px) { .metrics-grid { grid-template-columns: 1fr; } }
+
+  .zip-dropzone {
+    border: 2px dashed var(--border-strong);
+    border-radius: 22px;
+    padding: 26px 20px;
+    text-align: center;
+    background: var(--bg-elevated);
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    margin-bottom: 20px;
+    transition: border-color 0.18s ease, background 0.18s ease, transform 0.15s ease;
+    cursor: pointer;
+  }
+  .zip-dropzone.dragover {
+    border-color: var(--blue);
+    background: var(--sidebar-active);
+    transform: scale(1.01);
+  }
+  .hidden { display: none !important; }
+  .link-subtle { color: var(--blue); text-decoration: none; font-weight: 500; font-size: 12.5px; }
+  .link-subtle:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<main id="fileHelp" class="card hidden" style="max-width:38rem;margin:8vh auto;padding:24px">
+  <h1>本体で PiDeck を開く</h1>
+  <p>この HTML は管理画面の部品です。PiDeck をセットアップした本体では、下のボタンから管理画面に入れます。</p>
+  <a class="btn btn-primary" href="http://127.0.0.1:8090">本体の管理画面を開く</a>
+  <p>はじめて使う場合は、配布 ZIP を保存したフォルダーで端末を開き、次のコマンドを実行してください。</p>
+  <pre>python3 pideck-rpi-server.zip</pre>
+  <p>別の PC やスマホからは、Pi のインストーラーの最後に表示された URL を開いてください。</p>
+</main>
+<div class="toast-stack" id="toastStack" aria-live="polite"></div>
+<div class="drawer-backdrop" id="drawerBackdrop" data-action="close-drawer"></div>
+
+<div class="shell hidden">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/>
+          <circle cx="6.5" cy="6.5" r="1"/><circle cx="6.5" cy="17.5" r="1"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">PiDeck</div>
+        <div class="brand-sub">Raspberry Pi Server</div>
+      </div>
+    </div>
+
+    <div class="nav-group-label">コントロール</div>
+    <button class="nav-item active" data-view="home" data-action="nav">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
+      ホーム
+    </button>
+    <button class="nav-item" data-view="web" data-action="nav">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
+      Webサーバー
+    </button>
+    <button class="nav-item" data-view="vpn" data-action="nav">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+      VPN・Tailscale
+    </button>
+
+    <div class="nav-group-label">アプリと管理</div>
+    <button class="nav-item" data-view="store" data-action="nav">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      アプリストア
+      <span class="nav-badge" id="catalogCountBadge">9</span>
+    </button>
+    <button class="nav-item" data-view="containers" data-action="nav">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+      コンテナ管理
+      <span class="nav-badge" id="runningCountBadge">0</span>
+    </button>
+
+    <div class="nav-group-label">システム</div>
+    <button class="nav-item" data-view="sdcard" data-action="nav">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 6v4M12 6v4M15 6v4"/></svg>
+      SDカード導入
+    </button>
+    <button class="nav-item" data-view="security" data-action="nav">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+      セキュリティ監査
+    </button>
+    <button class="nav-item" data-view="settings" data-action="nav">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      設定
+    </button>
+
+    <div class="sidebar-footer">
+      <div class="status-pill" id="engineStatusPill">
+        <span class="dot" id="engineDot"></span>
+        <span id="engineStatusText">接続を確認中...</span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="menu-btn" data-action="open-drawer" aria-label="メニューを開く">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <h1 class="page-title" id="pageTitle">ホーム</h1>
+      </div>
+      <div class="topbar-actions">
+        <button class="spotlight-trigger" data-action="open-spotlight" title="クイック検索 (⌘K / Ctrl+K)">
+          <span>検索...</span>
+          <span class="kbd">⌘K</span>
+        </button>
+        <button class="btn btn-soft btn-sm topbar-refresh-btn" data-action="refresh">更新</button>
+        <button class="btn btn-icon btn-soft" data-action="toggle-theme" title="ライト/ダーク切り替え" aria-label="テーマ切り替え" id="themeBtn"></button>
+        <button class="btn btn-primary btn-sm topbar-add-btn" data-action="nav" data-view="store">＋ 追加</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <div id="connectionNotice" class="card hidden" style="padding:12px;margin-bottom:16px">
+        <span id="connectionMessage" role="status">PiDeck に接続しています…</span>
+        <button type="button" class="btn btn-soft btn-sm" data-action="refresh">再接続</button>
+      </div>
+      <div id="engineHelp" class="card hidden" style="padding:16px;margin-bottom:16px">
+        <strong>アプリを動かす準備が必要です</strong>
+        <p>PiDeck は起動しています。Docker または Podman に接続できると、アプリを追加・起動できます。</p>
+        <button class="btn btn-primary btn-sm" data-action="diagnose">本体の状態を確認する</button>
+      </div>
+      <!-- HOME -->
+      <section id="view-home">
+        <div class="host-banner">
+          <div class="host-info">
+            <h2 id="hostModel">本体を確認中…</h2>
+            <div class="host-meta" id="hostMeta"></div>
+            <button type="button" class="btn btn-soft btn-sm hidden" id="homeLanCopy" data-action="copy-lan-url" style="margin-top:8px"></button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" data-action="nav" data-view="store">アプリを追加</button>
+            <button class="btn btn-sm" data-action="nav" data-view="security">安全性チェック</button>
+          </div>
+        </div>
+
+        <div class="section-head">
+          <div>
+            <h3 class="section-title">この本体のアプリ</h3>
+            <p class="section-sub">スイッチで起動・停止できます。動作を確認するときは「開く」または「ログ」を押してください。</p>
+          </div>
+          <button class="btn btn-soft btn-sm" data-action="nav" data-view="containers">すべて管理</button>
+        </div>
+        <div class="apps-grid" id="homeAppsGrid"></div>
+
+        <div class="cc-grid" id="ccGrid"></div>
+        <div class="metrics-grid" id="metricsGrid"></div>
+
+        <div class="card spark-card">
+          <div>
+            <div class="metric-title">リアルタイム負荷推移（CPU / メモリ）</div>
+            <div class="metric-sub" id="sparkSummary">直近のCPU・メモリ推移を表示しています</div>
+          </div>
+          <svg class="spark-svg" id="sparkSvg" viewBox="0 0 300 54" preserveAspectRatio="none"></svg>
+        </div>
+
+      </section>
+
+      <!-- WEB SERVERS -->
+      <section id="view-web" class="hidden">
+        <div class="section-head">
+          <div>
+            <h3 class="section-title">Webサーバー &amp; 静的サイトホスティング</h3>
+            <p class="section-sub">タイトルと本文を入力してページを公開できます。作成済みのサイトは ZIP から読み込めます。</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" data-action="compose-page">Web ページを作る</button>
+            <button class="btn btn-soft btn-sm" data-action="trigger-zip-deploy">ZIPからサイト公開</button>
+            <button class="btn btn-soft btn-sm" data-action="open-new-site">HTMLを手書き作成</button>
+          </div>
+        </div>
+        <div class="zip-dropzone" id="webZipDropzone" data-action="trigger-zip-deploy">
+          <div style="font-size:28px;margin-bottom:6px;">📦</div>
+          <div style="font-size:15px;font-weight:700;">サイトの ZIP ファイルをここにドロップ（またはクリックして選択）</div>
+          <div style="font-size:12.5px;color:var(--text-secondary);margin-top:4px;">HTML / CSS / JS / 画像入りの ZIP を自動で安全性チェック（Zip-Slip 防止）して専用ポートで即公開します</div>
+        </div>
+        <input type="file" id="deployZipInput" accept=".zip,application/zip" class="hidden" data-change="deploy-zip-file" />
+        <input type="file" id="updateZipInput" accept=".zip,application/zip" class="hidden" data-change="update-zip-file" />
+        <div class="apps-grid" id="webAppsGrid"></div>
+
+        <div class="section-head">
+          <div>
+            <h3 class="section-title">利用可能なWebサーバーエンジン</h3>
+            <p class="section-sub">公式検証済みイメージ（Rootless Podman対応ポート）からワンクリック追加</p>
+          </div>
+        </div>
+        <div class="apps-grid" id="webTemplatesGrid"></div>
+      </section>
+
+      <!-- VPN & TAILSCALE -->
+      <section id="view-vpn" class="hidden">
+        <div class="section-head">
+          <div>
+            <h3 class="section-title">VPN &amp; リモートアクセス</h3>
+            <p class="section-sub">自宅外からRaspberry Piや宅内Webサーバーへ暗号化接続</p>
+          </div>
+        </div>
+        <div class="steps-grid">
+          <div class="card step-card">
+            <div class="step-num">1</div>
+            <div class="settings-label">Tailscale Exit Node</div>
+            <div class="settings-hint">Tailscale の「設定」から、自宅の Pi をインターネット接続の出口として提供できます。管理画面で承認したあと、スマホや PC の Tailscale アプリでこの Pi を選びます。</div>
+          </div>
+          <div class="card step-card">
+            <div class="step-num">2</div>
+            <div class="settings-label">WireGuard Easyも併用可能</div>
+            <div class="settings-hint">自前VPNにしたい場合はwg-easyを起動し、ポート51821の管理画面からスマホ用QRコードを発行します。</div>
+          </div>
+          <div class="card step-card">
+            <div class="step-num">3</div>
+            <div class="settings-label">外出先からPiDeckへ接続</div>
+            <div class="settings-hint" id="vpnAccessHint">Pi 本体の Tailscale を接続すると、管理画面を開くための Tailscale IP が表示されます。</div>
+          </div>
+        </div>
+        <div class="section-head">
+          <h3 class="section-title">Tailscale の接続状態</h3>
+          <button class="btn btn-soft btn-sm" data-action="refresh-tailscale">状態を確認</button>
+        </div>
+        <div class="settings-group" id="tailscaleStatus" aria-live="polite"></div>
+        <div class="apps-grid" id="vpnGrid"></div>
+      </section>
+
+      <!-- APP STORE -->
+      <section id="view-store" class="hidden">
+        <div class="section-head">
+          <div>
+            <h3 class="section-title">公式検証済みアプリストア</h3>
+            <p class="section-sub">全アプリが公式Docker Hub / GHCRのARM64対応イメージです</p>
+          </div>
+        </div>
+        <div class="segmented" id="storeFilter">
+          <button class="seg-btn active" data-action="filter-store" data-cat="all">すべて</button>
+          <button class="seg-btn" data-action="filter-store" data-cat="web">Webサーバー</button>
+          <button class="seg-btn" data-action="filter-store" data-cat="vpn">VPN</button>
+          <button class="seg-btn" data-action="filter-store" data-cat="network">ネットワーク</button>
+          <button class="seg-btn" data-action="filter-store" data-cat="cloud">クラウド・メディア</button>
+          <button class="seg-btn" data-action="filter-store" data-cat="monitor">監視</button>
+        </div>
+        <div class="apps-grid" id="storeGrid"></div>
+      </section>
+
+      <!-- CONTAINERS -->
+      <section id="view-containers" class="hidden">
+        <div class="section-head">
+          <div>
+            <h3 class="section-title">コンテナ一覧とログ・更新</h3>
+            <p class="section-sub">動かないときは対象アプリの「ログ」を開くと、起動時のメッセージを確認できます。</p>
+          </div>
+          <button class="btn btn-primary btn-sm" data-action="open-custom">＋ カスタムコンテナ</button>
+        </div>
+        <div class="settings-group" id="containersList"></div>
+      </section>
+
+      <!-- SD CARD ZERO-TOUCH SETUP -->
+      <section id="view-sdcard" class="hidden">
+        <div class="section-head">
+          <div>
+            <h3 class="section-title">SDカードからの導入</h3>
+            <p class="section-sub">Raspberry Pi OS では Imager で設定したユーザーと SSH を使います。導入と更新の手順は配布 ZIP 内の README にあります。</p>
+          </div>
+        </div>
+        <div class="steps-grid">
+          <div class="card step-card">
+            <div class="step-num">1</div>
+            <div class="settings-label">SDカードへコピー</div>
+            <div class="settings-hint">配布 ZIP の <code>pideck/</code> フォルダだけを <code>bootfs</code> にコピーし、Imager が作った <code>user-data</code> と <code>meta-data</code> を使います。</div>
+          </div>
+          <div class="card step-card">
+            <div class="step-num">2</div>
+            <div class="settings-label">Pi を起動して SSH で接続</div>
+            <div class="settings-hint">Imager で設定したユーザーで接続し、<code>sudo bash /boot/firmware/pideck/sd_card_boot/pideck-firstboot.sh</code> を実行します。</div>
+          </div>
+          <div class="card step-card">
+            <div class="step-num">3</div>
+            <div class="settings-label">ブラウザからログイン</div>
+            <div class="settings-hint">同じ LAN から、Pi のホスト名または IP アドレスのポート <code>8090</code> を開きます。初回パスワードは、ログイン画面に表示されるコマンドで設定できます。</div>
+          </div>
+        </div>
+
+        <details class="card">
+          <summary>cloud-init を手動で設定する</summary>
+          <h4 class="section-title" style="margin-bottom:6px;">カスタム user-data ジェネレーター（SDカード直置き用）</h4>
+          <p class="section-sub" style="margin-bottom:16px;">独自に cloud-init を構成する場合に使います。Raspberry Pi Imager でユーザーや SSH を設定した SD カードでは、既存の <code>user-data</code> を使ってください。</p>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
+            <div class="field"><label>ホスト名（.local でアクセス可能）</label><input class="input" id="sdHostname" value="pideck" /></div>
+            <div class="field"><label>待受ポート番号</label><input class="input" id="sdPort" type="number" value="8090" /></div>
+            <div class="field"><label>Wi-Fi SSID（任意・有線LANなら空欄）</label><input class="input" id="sdWifiSsid" placeholder="例: MyHomeWiFi" /></div>
+            <div class="field"><label>Wi-Fi パスワード（任意）</label><input class="input" id="sdWifiPass" type="password" placeholder="Wi-Fiパスワード" /></div>
+            <div class="field"><label>Tailscale Auth Key（任意）</label><input class="input" id="sdTsAuthKey" type="password" placeholder="tskey-auth-..." /></div>
+            <div class="field"><label>ブラウザ初回ログイン用パスワード（4文字以上）</label><input class="input" id="sdUiPass" type="password" placeholder="空欄の場合は Pi 本体で設定" /></div>
+          </div>
+          <div class="field" style="margin-top:4px;">
+            <label>初回起動時に最初から自動導入するアプリ</label>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;padding:6px 0;">
+              <label class="meta-chip" style="cursor:pointer;"><input type="checkbox" class="sd-pre-app" value="tailscale" checked /> Tailscale (VPN)</label>
+              <label class="meta-chip" style="cursor:pointer;"><input type="checkbox" class="sd-pre-app" value="nginx" checked /> Nginx (Webサーバー)</label>
+              <label class="meta-chip" style="cursor:pointer;"><input type="checkbox" class="sd-pre-app" value="uptime-kuma" checked /> Uptime Kuma (監視)</label>
+              <label class="meta-chip" style="cursor:pointer;"><input type="checkbox" class="sd-pre-app" value="wg-easy" /> WireGuard Easy</label>
+              <label class="meta-chip" style="cursor:pointer;"><input type="checkbox" class="sd-pre-app" value="adguard-home" /> AdGuard Home</label>
+              <label class="meta-chip" style="cursor:pointer;"><input type="checkbox" class="sd-pre-app" value="caddy" /> Caddy (Web)</label>
+            </div>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;">
+            <button class="btn btn-primary" data-action="download-userdata">user-data をダウンロード</button>
+            <button class="btn btn-soft" data-action="copy-fedora-cmd">Fedora Minimal用1行コマンドをコピー</button>
+          </div>
+        </details>
+      </section>
+
+      <!-- SECURITY AUDIT -->
+      <section id="view-security" class="hidden">
+        <div class="section-head">
+          <div>
+            <h3 class="section-title">セキュリティ監査</h3>
+            <p class="section-sub">コードの静的検査、外部スクリプトの参照、イメージ名を確認します。</p>
+          </div>
+          <button class="btn btn-primary btn-sm" data-action="rescan-security">再スキャン実行</button>
+        </div>
+        <div class="card" id="securitySummaryCard" style="margin-bottom:18px;"></div>
+        <div class="settings-group" id="securityChecksList"></div>
+        <div class="section-head">
+          <div>
+            <h3 class="section-title">ローカルソース SHA-256 チェックサム</h3>
+            <p class="section-sub">改ざん検知用のファイル指紋一覧</p>
+          </div>
+        </div>
+        <div class="settings-group" id="checksumsList"></div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="view-settings" class="hidden">
+        <div class="section-head">
+          <div>
+            <h3 class="section-title">外観・セキュリティ・バックアップ</h3>
+            <p class="section-sub">ダッシュボードのロックやランタイム情報、設定バックアップを管理</p>
+          </div>
+        </div>
+        <div class="settings-group">
+          <div class="settings-row">
+            <div>
+              <div class="settings-label">ダークモード</div>
+              <div class="settings-hint">macOS風のライト / ダーク外観を切り替えます</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="darkModeToggle" data-change="toggle-theme" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="settings-row" style="flex-wrap:wrap;">
+            <div>
+              <div class="settings-label">ブラウザのパスワードロック</div>
+              <div class="settings-hint" id="authStatusHint">現在はオフです（パスワードを設定するとスマホやPCから開く際にログイン画面が表示されます）</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-soft btn-sm hidden" id="lockNowBtn" data-action="lock-now">今すぐロック</button>
+              <button class="btn btn-primary btn-sm" data-action="open-auth-config">パスワード設定</button>
+            </div>
+          </div>
+          <div class="settings-row" style="flex-wrap:wrap;">
+            <div>
+              <div class="settings-label">スマホのブラウザから開く URL</div>
+              <div class="settings-hint" id="mobileAccessHint">自宅Wi-Fi: http://pideck.local:8090 ／ iPhone Safariの共有ボタン「ホーム画面に追加」でアプリのように全画面表示できます</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-soft btn-sm" id="settingsLanCopy" data-action="copy-lan-url" disabled>自宅URLコピー</button>
+              <button class="btn btn-soft btn-sm" data-action="copy-ts-url">外出先URLコピー</button>
+            </div>
+          </div>
+          <div class="settings-row" style="flex-wrap:wrap">
+            <div>
+              <div class="settings-label">バックアップと復元</div>
+              <div class="settings-hint">データ付きバックアップはアプリ構成と保存データを含みます。</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" data-action="export-data-backup">データごと保存</button>
+              <button class="btn btn-soft btn-sm" data-action="export-backup">設定だけ保存</button>
+              <button class="btn btn-soft btn-sm" data-action="trigger-import">復元する</button>
+              <input type="file" id="importBackupInput" accept=".json,.tar.gz,application/gzip,application/json" class="hidden" data-change="import-backup" />
+            </div>
+          </div>
+        </div>
+        <div class="section-head">
+          <h3 class="section-title">セットアップと必要ファイル</h3>
+          <button class="btn btn-soft btn-sm" data-action="check-readiness">必要ファイルを確認</button>
+        </div>
+        <div class="settings-group" id="initialAppResults" aria-live="polite"></div>
+        <div class="settings-group hidden" id="readinessResults" aria-live="polite"></div>
+        <div class="settings-group" id="runtimeSettingsList"></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Floating macOS Glass Dock -->
+<div class="mac-dock-wrap" aria-label="クイックドック">
+  <nav class="mac-dock" id="macDock">
+    <button class="dock-btn active" data-view="home" data-action="nav" title="ホーム" style="background:linear-gradient(145deg,#007AFF,#5856D6);">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
+    </button>
+    <button class="dock-btn" data-view="web" data-action="nav" title="Webサーバー" style="background:linear-gradient(145deg,#34C759,#30B0C7);">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>
+    </button>
+    <button class="dock-btn" data-view="vpn" data-action="nav" title="VPN・Tailscale" style="background:linear-gradient(145deg,#5856D6,#AF52DE);">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+    </button>
+    <button class="dock-btn" data-view="store" data-action="nav" title="アプリストア" style="background:linear-gradient(145deg,#0A84FF,#30B0C7);">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    </button>
+    <button class="dock-btn" data-view="containers" data-action="nav" title="コンテナ管理" style="background:linear-gradient(145deg,#FF9500,#FF3B30);">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+    </button>
+    <div class="dock-sep"></div>
+    <button class="dock-btn" data-view="sdcard" data-action="nav" title="SDカード導入" style="background:linear-gradient(145deg,#30B0C7,#007AFF);">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 6v4M12 6v4M15 6v4"/></svg>
+    </button>
+    <button class="dock-btn" data-view="security" data-action="nav" title="セキュリティ監査" style="background:linear-gradient(145deg,#34C759,#248A3D);">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+    </button>
+    <button class="dock-btn" data-view="settings" data-action="nav" title="設定" style="background:linear-gradient(145deg,#8E8E93,#636366);">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+  </nav>
+</div>
+
+<!-- Generic Modal -->
+<div class="modal-backdrop" id="modalBackdrop">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h3 class="modal-title" id="modalTitle">設定</h3>
+      <button class="btn btn-icon btn-soft" data-action="close-modal" aria-label="閉じる">✕</button>
+    </div>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<!-- Login Lock Modal -->
+<div class="modal-backdrop" id="loginBackdrop">
+  <div class="modal" style="max-width:380px;">
+    <div class="modal-head">
+      <h3 class="modal-title">PiDeck のロックを解除</h3>
+    </div>
+    <p id="initialSetupHint" class="settings-hint hidden">配布 ZIP からインストールした場合は、Pi の端末または Imager で設定したアカウントの SSH セッションで、次のコマンドを実行してください。設定したパスワードでログインします。<br><code>sudo python3 /opt/pideck/server.py --init-password --data-dir /var/lib/pideck</code></p>
+    <div class="field">
+      <label for="loginPassword">パスワード / パスコード</label>
+      <input class="input" id="loginPassword" type="password" placeholder="パスワードを入力" />
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-primary" style="width:100%;" data-action="submit-login">ロック解除</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// =========================================================================
+// PiDeck Frontend v1.1 (Zero external dependencies, Delegated Events)
+// =========================================================================
+const STATE = {
+  view: "home",
+  storeFilter: "all",
+  system: null,
+  catalog: [],
+  apps: [],
+  audit: null,
+  authEnabled: false,
+  cpuHistory: [],
+  memHistory: [],
+};
+
+function iconSvg(name) {
+  const icons = {
+    globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 0 0 18M12 3a14 14 0 0 1 0 18"/></svg>',
+    "shield-globe": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><circle cx="12" cy="11" r="3"/></svg>',
+    layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>',
+    network: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v5M12 12.5L6.8 17M12 12.5l5.2 4.5"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+    "shield-check": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>',
+    activity: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+    cloud: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>',
+    play: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+    box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>',
+  };
+  return icons[name] || icons.box;
+}
+
+function escapeHtml(str) {
+  return String(str ?? "").replace(/[&<>"']/g, s => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[s]));
+}
+
+function showToast(msg, type = "info") {
+  const stack = document.getElementById("toastStack");
+  const maxVisible = window.innerWidth < 640 ? 1 : 2;
+  while (stack.children.length >= maxVisible) stack.removeChild(stack.firstChild);
+  const el = document.createElement("div");
+  el.className = "toast";
+  const color = type === "error" ? "var(--red)" : type === "success" ? "var(--green)" : "var(--blue)";
+  el.innerHTML = `<span class="dot" style="background:${color}"></span><span>${escapeHtml(msg)}</span>`;
+  stack.appendChild(el);
+  setTimeout(() => { if (el.parentNode) el.parentNode.removeChild(el); }, 2800);
+}
+
+function syncThemeIcon() {
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+  document.getElementById("darkModeToggle").checked = isDark;
+  document.getElementById("themeBtn").innerHTML = isDark
+    ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>'
+    : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+}
+
+async function apiFetch(path, options = {}) {
+  const resp = await fetch(path, {
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await resp.json();
+  if (resp.status === 401) {
+    document.getElementById("initialSetupHint").classList.toggle("hidden", !data.setup_required);
+    document.getElementById("loginBackdrop").classList.add("open");
+    throw new Error(path === "/api/auth/login" ? data.error : "認証が必要です");
+  }
+  if (!resp.ok) throw new Error(data.error || "エラーが発生しました");
+  return data;
+}
+
+// =========================================================================
+// Rendering
+// =========================================================================
+function formatUptime(sec) {
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return d > 0 ? `${d}日 ${h}時間` : `${h}時間 ${m}分`;
+}
+
+function ringSvg(percent, color, centerText) {
+  const r = 24, c = 2 * Math.PI * r;
+  const pct = Math.max(0, Math.min(100, percent || 0));
+  const offset = c * (1 - pct / 100);
+  return `
+    <div class="ring-wrap">
+      <svg viewBox="0 0 60 60">
+        <circle class="ring-bg" cx="30" cy="30" r="${r}" />
+        <circle class="ring-fg" cx="30" cy="30" r="${r}" stroke="${color}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}" />
+      </svg>
+      <div class="ring-label">${escapeHtml(centerText)}</div>
+    </div>`;
+}
+
+function renderSparkline() {
+  const toPoints = (arr) => arr.map((v, i) => {
+    const x = (i / Math.max(1, arr.length - 1)) * 300;
+    const y = 50 - (Math.max(0, Math.min(100, v)) / 100) * 44;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  document.getElementById("sparkSvg").innerHTML = `
+    <polyline fill="none" stroke="var(--indigo)" stroke-width="2" stroke-dasharray="4 3" opacity="0.65" points="${toPoints(STATE.memHistory)}" />
+    <polyline fill="none" stroke="var(--blue)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" points="${toPoints(STATE.cpuHistory)}" />
+  `;
+  const lastCpu = STATE.cpuHistory[STATE.cpuHistory.length - 1];
+  const lastMem = STATE.memHistory[STATE.memHistory.length - 1];
+  document.getElementById("sparkSummary").textContent = `青線: CPU ${lastCpu == null ? "取得不可" : lastCpu + "%"} ／ 破線: メモリ ${lastMem == null ? "取得不可" : lastMem + "%"}`;
+}
+
+function renderSystem() {
+  const sys = STATE.system;
+  if (!sys) return;
+  const m = sys.metrics, rt = sys.runtime;
+  const localOnly = sys.server.host === "127.0.0.1" || sys.server.host === "localhost" || sys.server.host === "::1";
+  const lanUrl = getLanUrl();
+  const homeLanCopy = document.getElementById("homeLanCopy");
+  homeLanCopy.textContent = lanUrl ? `コピー ${lanUrl}` : "";
+  homeLanCopy.classList.toggle("hidden", !lanUrl);
+  document.getElementById("settingsLanCopy").disabled = !lanUrl;
+  document.querySelector('[data-action="copy-ts-url"]').disabled = localOnly || !m.tailscale_host?.connected;
+
+  if (m.cpu_percent != null) STATE.cpuHistory.push(m.cpu_percent);
+  if (m.memory.percent != null) STATE.memHistory.push(m.memory.percent);
+  if (STATE.cpuHistory.length > 20) STATE.cpuHistory.shift();
+  if (STATE.memHistory.length > 20) STATE.memHistory.shift();
+  renderSparkline();
+
+  document.getElementById("hostModel").textContent = m.model || "Raspberry Pi";
+  const tsChip = m.tailscale_host && m.tailscale_host.connected
+    ? `<span class="meta-chip"><span class="dot" style="background:var(--indigo)"></span>ホスト版 Tailscale: ${escapeHtml(m.tailscale_host.ip)}</span>`
+    : `<span class="meta-chip">ホスト版 Tailscale: 未接続</span>`;
+  document.getElementById("hostMeta").innerHTML = `
+    <span class="meta-chip">${escapeHtml(m.os)}</span>
+    <span class="meta-chip">LAN: ${escapeHtml(m.lan_ip)}</span>
+    ${tsChip}
+    <span class="meta-chip">稼働: ${formatUptime(m.uptime_seconds)}</span>
+  `;
+
+  document.getElementById("vpnAccessHint").textContent = localOnly ? "本体からの接続専用で起動しています。" : m.tailscale_host?.connected
+    ? `接続中: http://${m.tailscale_host.ip}:${sys.server.port} から外出先アクセス可能です。`
+    : "Pi 本体の Tailscale を接続すると、管理画面を開くための Tailscale IP が表示されます。";
+
+  document.getElementById("engineHelp").classList.toggle("hidden", rt.engine !== "unavailable");
+  const pillDot = document.getElementById("engineDot");
+  const pillText = document.getElementById("engineStatusText");
+  pillDot.className = rt.engine === "unavailable" ? "dot stopped" : "dot";
+  pillText.textContent = rt.engine === "unavailable" ? "Docker / Podman を確認してください" : `稼働中: ${rt.engine.toUpperCase()}`;
+
+  const tempVal = m.temperature_c != null ? m.temperature_c : 0;
+  const tempPct = Math.min(100, (tempVal / 85) * 100);
+  const tempColor = tempVal >= 70 ? "var(--red)" : tempVal >= 58 ? "var(--orange)" : "var(--green)";
+
+  document.getElementById("metricsGrid").innerHTML = `
+    <div class="card metric-card">
+      ${ringSvg(m.cpu_percent, "var(--blue)", m.cpu_percent == null ? "--" : `${Math.round(m.cpu_percent)}%`)}
+      <div><div class="metric-title">CPU使用率</div><div class="metric-value">${m.cpu_percent == null ? "取得不可" : m.cpu_percent + "%"}</div><div class="metric-sub">${escapeHtml(m.arch)}</div></div>
+    </div>
+    <div class="card metric-card">
+      ${ringSvg(m.memory.percent, "var(--indigo)", m.memory.percent == null ? "--" : `${Math.round(m.memory.percent)}%`)}
+      <div><div class="metric-title">メモリ</div><div class="metric-value">${m.memory.used_gb == null ? "取得不可" : m.memory.used_gb + " GB"}</div><div class="metric-sub">合計 ${m.memory.total_gb == null ? "取得不可" : m.memory.total_gb + " GB"}</div></div>
+    </div>
+    <div class="card metric-card">
+      ${ringSvg(tempPct, tempColor, m.temperature_c != null ? `${Math.round(tempVal)}°` : "--")}
+      <div><div class="metric-title">CPU温度</div><div class="metric-value">${m.temperature_c != null ? `${m.temperature_c} °C` : "取得不可"}</div><div class="metric-sub">${m.temperature_c == null ? "" : tempVal >= 70 ? "高温注意" : "正常範囲"}</div></div>
+    </div>
+    <div class="card metric-card">
+      ${ringSvg(m.disk.percent, "var(--teal)", m.disk.percent == null ? "--" : `${Math.round(m.disk.percent)}%`)}
+      <div><div class="metric-title">ストレージ</div><div class="metric-value">${m.disk.used_gb == null ? "取得不可" : m.disk.used_gb + " GB"}</div><div class="metric-sub">合計 ${m.disk.total_gb == null ? "取得不可" : m.disk.total_gb + " GB"}</div></div>
+    </div>
+  `;
+
+  STATE.authEnabled = !!sys.server.auth_enabled;
+  document.getElementById("authStatusHint").textContent = STATE.authEnabled
+    ? "現在オンです（スマホやPCのブラウザから開く際にパスワードが必要です）"
+    : "現在はオフです（パスワードを設定するとスマホやPCから開く際にログイン画面が表示されます）";
+  const lockBtn = document.getElementById("lockNowBtn");
+  if (lockBtn) lockBtn.classList.toggle("hidden", !STATE.authEnabled);
+  const mobileHint = document.getElementById("mobileAccessHint");
+  if (mobileHint) {
+    const tsPart = m.tailscale_host?.connected ? ` ／ 外出先(Tailscale): http://${m.tailscale_host.ip}:${sys.server.port}` : " ／ 外出先用 URL は Pi 本体の Tailscale 接続後に表示";
+    const localName = `http://${m.hostname}.local:${sys.server.port}`;
+    mobileHint.textContent = localOnly ? `本体のブラウザで http://127.0.0.1:${sys.server.port} を開いてください。` : `自宅Wi-Fi: ${lanUrl ? `${lanUrl} (または ${localName})` : localName}${tsPart}`;
+  }
+
+  document.getElementById("runtimeSettingsList").innerHTML = `
+    <div class="settings-row"><div><div class="settings-label">コンテナエンジン</div><div class="settings-hint">Raspberry Pi OS のセットアップでは Docker を導入します。</div></div><span class="badge badge-blue">${escapeHtml(rt.engine)}</span></div>
+    <div class="settings-row"><div><div class="settings-label">SELinux コンテキスト (:Z)</div><div class="settings-hint">FedoraのSELinux環境でコンテナボリュームを安全にマウント</div></div><span class="badge ${rt.selinux_enforcing ? 'badge-green' : 'badge-orange'}">${rt.selinux_enforcing ? '有効 (自動対応)' : '無効 / 非SELinux'}</span></div>
+    <div class="settings-row"><div><div class="settings-label">非特権ポート下限 (Rootless)</div><div class="settings-hint">一般ユーザー権限で直接バインド可能な最小ポート番号</div></div><span class="badge badge-blue">${m.unprivileged_port_start || 1024} 以上</span></div>
+    <div class="settings-row"><div><div class="settings-label">データ保存ディレクトリ</div><div class="settings-hint">${escapeHtml(rt.data_dir)}</div></div><span class="badge badge-green">ローカル保存</span></div>
+  `;
+}
+
+function getLanUrl() {
+  const ip = STATE.system?.metrics?.lan_ip;
+  const port = STATE.system?.server?.port;
+  return STATE.system?.server?.host === "0.0.0.0" && ip && port && !ip.startsWith("127.") ? `http://${ip}:${port}` : null;
+}
+
+function appUrl(app) {
+  if (!app.port) return null;
+  const isHttp = window.location.protocol.startsWith("http") && window.location.hostname;
+  const host = isHttp ? window.location.hostname : ((STATE.system && STATE.system.metrics && STATE.system.metrics.lan_ip) || "localhost");
+  return `http://${host}:${app.port}`;
+}
+
+function copyText(txt) {
+  if (navigator.clipboard && window.isSecureContext) {
+    return navigator.clipboard.writeText(txt).then(() => true).catch(() => fallbackCopy(txt));
+  }
+  return Promise.resolve(fallbackCopy(txt));
+}
+function fallbackCopy(txt) {
+  const previousFocus = document.activeElement;
+  const ta = document.createElement("textarea");
+  ta.value = txt;
+  ta.readOnly = true;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  ta.setSelectionRange(0, txt.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (_) {}
+  document.body.removeChild(ta);
+  previousFocus?.focus({ preventScroll: true });
+  return ok;
+}
+
+function appStatusLabel(status) {
+  const labels = { running: "稼働中", restarting: "再起動中", paused: "一時停止中",
+                   missing: "本体にコンテナがありません", unknown: "状態を取得できません", dead: "異常終了" };
+  return labels[status] || "停止中";
+}
+
+function renderAppCard(app) {
+  const running = app.status === "running";
+  const url = appUrl(app);
+  const nameAttr = escapeHtml(app.name);
+  return `
+    <div class="card app-card">
+      <div class="app-top">
+        <div class="squircle" style="background:linear-gradient(145deg, ${app.accent || '#007AFF'}, ${app.accent || '#007AFF'}cc);">${iconSvg(app.icon)}</div>
+        <div style="min-width:0;flex:1;">
+          <div class="app-title">${escapeHtml(app.display_name || app.name)}</div>
+          <div class="app-sub">
+            <span class="dot ${running ? '' : 'stopped'}"></span>
+            <span>${appStatusLabel(app.status)}</span>
+            ${app.port ? `<span>· ポート ${app.port}</span>` : '<span>· ホスト/VPN</span>'}
+          </div>
+        </div>
+        <label class="switch" title="${running ? '停止する' : '起動する'}">
+          <input type="checkbox" aria-label="${escapeHtml(app.display_name || app.name)} を${running ? '停止' : '起動'}" ${running ? 'checked' : ''} data-change="toggle-app" data-app="${nameAttr}" />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <span class="badge ${app.trusted ? 'badge-green' : 'badge-orange'}">${app.trusted ? '✓ 公式検証済み' : 'カスタムイメージ'}</span>
+        <span class="badge badge-blue" style="font-family:var(--mono);">${escapeHtml(app.image.split('/').pop())}</span>
+        ${app.tailscale_exit_node ? '<span class="badge badge-blue">Exit Node を提供する設定</span>' : ''}
+      </div>
+      <div class="app-footer">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${url && running ? `<a class="btn btn-soft btn-sm" href="${url}" target="_blank" rel="noopener">開く ↗</a>` : ''}
+          ${app.editable_html ? `<button class="btn btn-soft btn-sm" data-action="edit-page" data-app="${nameAttr}">ページを編集</button><button class="btn btn-soft btn-sm" data-action="trigger-zip-update" data-app="${nameAttr}">ZIP更新</button>` : ''}
+          <button class="btn btn-soft btn-sm" data-action="open-reconfig" data-app="${nameAttr}">設定</button>
+          <button class="btn btn-soft btn-sm" data-action="view-logs" data-app="${nameAttr}">ログ</button>
+          <button class="btn btn-soft btn-sm" data-action="view-cmd" data-app="${nameAttr}">コマンド</button>
+        </div>
+        <button class="btn btn-danger btn-sm" data-action="confirm-remove" data-app="${nameAttr}">削除</button>
+      </div>
+    </div>`;
+}
+
+function renderCatalogCard(tpl) {
+  const installed = STATE.apps.some(a => a.template_id === tpl.id || a.name === tpl.id);
+  return `
+    <div class="card app-card">
+      <div class="app-top">
+        <div class="squircle" style="background:linear-gradient(145deg, ${tpl.accent}, ${tpl.accent}cc);">${iconSvg(tpl.icon)}</div>
+        <div style="min-width:0;flex:1;">
+          <div class="app-title">${escapeHtml(tpl.name)}</div>
+          <div class="app-sub">${escapeHtml(tpl.category_label)} · ARM64対応</div>
+        </div>
+      </div>
+      <p class="app-desc">${escapeHtml(tpl.description)}</p>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <span class="badge badge-green">✓ 公式検証済み</span>
+        <a class="link-subtle" href="${escapeHtml(tpl.source_url)}" target="_blank" rel="noopener">公式ソースを確認 ↗</a>
+      </div>
+      <div class="app-footer">
+        <span style="font-size:12px;color:var(--text-tertiary);">${tpl.default_port ? `既定ポート: ${tpl.default_port}` : 'ポート開放不要'}</span>
+        <button class="btn ${installed ? 'btn-soft' : 'btn-primary'} btn-sm" data-action="open-install" data-tpl="${escapeHtml(tpl.id)}">
+          ${installed ? '別名で追加' : 'インストール'}
+        </button>
+      </div>
+    </div>`;
+}
+
+function renderAppsAndViews() {
+  const runningCount = STATE.apps.filter(a => a.status === "running").length;
+  document.getElementById("runningCountBadge").textContent = String(runningCount);
+  document.getElementById("catalogCountBadge").textContent = String(STATE.catalog.length);
+
+  const webRunning = STATE.apps.filter(a => a.category === "web" && a.status === "running").length;
+  const vpnRunning = STATE.apps.filter(a => a.category === "vpn" && a.status === "running").length;
+  const tsConnected = STATE.system && STATE.system.metrics && STATE.system.metrics.tailscale_host && STATE.system.metrics.tailscale_host.connected;
+  document.getElementById("ccGrid").innerHTML = `
+    <button class="cc-tile" data-action="nav" data-view="web">
+      <div class="cc-icon" style="background:linear-gradient(145deg,#34C759,#30B0C7);">${iconSvg("globe")}</div>
+      <div><div class="cc-label">Webサーバー</div><div class="cc-val">${webRunning} 件が稼働中</div></div>
+    </button>
+    <button class="cc-tile" data-action="nav" data-view="vpn">
+      <div class="cc-icon" style="background:linear-gradient(145deg,#5856D6,#AF52DE);">${iconSvg("network")}</div>
+      <div><div class="cc-label">VPN・Tailscale</div><div class="cc-val">${tsConnected || vpnRunning ? "暗号化接続オンライン" : "未設定（タップして設定）"}</div></div>
+    </button>
+    <button class="cc-tile" data-action="nav" data-view="sdcard">
+      <div class="cc-icon" style="background:linear-gradient(145deg,#007AFF,#30B0C7);">${iconSvg("shield-check")}</div>
+      <div><div class="cc-label">SDカード導入</div><div class="cc-val">Imager で準備したカードを使う</div></div>
+    </button>
+  `;
+
+  document.getElementById("homeAppsGrid").innerHTML = STATE.apps.length
+    ? STATE.apps.map(renderAppCard).join("")
+    : !STATE.system ? "" : STATE.system.runtime.engine === "unavailable"
+      ? '<div class="card" style="grid-column:1/-1">上の「本体の状態を確認する」からアプリを動かす準備を進めてください。</div>'
+      : `<div class="card" style="grid-column:1/-1">
+          <h3 class="section-title">最初の Web ページを作ってみましょう</h3>
+          <p class="section-sub" style="margin:8px 0 14px">タイトルと本文を入力すると、この本体でページを公開できます。</p>
+          <button class="btn btn-primary" data-action="compose-page">Web ページを作る</button>
+        </div>`;
+
+  const webApps = STATE.apps.filter(a => a.category === "web");
+  document.getElementById("webAppsGrid").innerHTML = webApps.length
+    ? webApps.map(renderAppCard).join("")
+    : `<div class="card" style="grid-column:1/-1;color:var(--text-secondary);">現在稼働中のWebサーバーはありません。「Web ページを作る」から追加できます。</div>`;
+  document.getElementById("webTemplatesGrid").innerHTML = STATE.catalog.filter(c => c.category === "web").map(renderCatalogCard).join("");
+
+  const vpnInstalled = STATE.apps.filter(a => a.category === "vpn");
+  const vpnTemplates = STATE.catalog.filter(c => c.category === "vpn");
+  document.getElementById("vpnGrid").innerHTML = [...vpnInstalled.map(renderAppCard), ...vpnTemplates.map(renderCatalogCard)].join("");
+
+  const filtered = STATE.storeFilter === "all" ? STATE.catalog : STATE.catalog.filter(c => c.category === STATE.storeFilter);
+  document.getElementById("storeGrid").innerHTML = filtered.map(renderCatalogCard).join("");
+
+  document.getElementById("containersList").innerHTML = STATE.apps.length ? STATE.apps.map(app => {
+    const running = app.status === "running";
+    const nameAttr = escapeHtml(app.name);
+    return `
+      <div class="settings-row" style="flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:12px;min-width:220px;">
+          <div class="squircle" style="width:40px;height:40px;border-radius:11px;background:${app.accent || '#007AFF'}">${iconSvg(app.icon)}</div>
+          <div>
+            <div class="settings-label">${escapeHtml(app.display_name || app.name)} <span class="badge ${running ? 'badge-green' : 'badge-orange'}">${appStatusLabel(app.status)}</span></div>
+            <div class="settings-hint" style="font-family:var(--mono);">${escapeHtml(app.image)} ${app.port ? `· :${app.port}` : ''}</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn btn-soft btn-sm" data-action="ctrl-app" data-app="${nameAttr}" data-ctrl="${running ? 'stop' : 'start'}">${running ? '停止' : '起動'}</button>
+          <button class="btn btn-soft btn-sm" data-action="ctrl-app" data-app="${nameAttr}" data-ctrl="restart">再起動</button>
+          <button class="btn btn-soft btn-sm" data-action="ctrl-app" data-app="${nameAttr}" data-ctrl="update">イメージ更新</button>
+          <button class="btn btn-soft btn-sm" data-action="open-reconfig" data-app="${nameAttr}">設定</button>
+          <button class="btn btn-soft btn-sm" data-action="view-logs" data-app="${nameAttr}">ログ</button>
+          <button class="btn btn-soft btn-sm" data-action="view-cmd" data-app="${nameAttr}">コマンド</button>
+          <button class="btn btn-danger btn-sm" data-action="confirm-remove" data-app="${nameAttr}">削除</button>
+        </div>
+      </div>`;
+  }).join("") : `<div class="settings-row"><div class="settings-hint">コンテナはまだ登録されていません。</div></div>`;
+}
+
+function renderSecurityAudit() {
+  const audit = STATE.audit;
+  if (!audit) return;
+  document.getElementById("securitySummaryCard").innerHTML = `
+    <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+      <div class="squircle" style="background:${audit.passed ? 'var(--green)' : 'var(--orange)'};width:52px;height:52px;">${iconSvg('shield-check')}</div>
+      <div>
+        <div style="font-size:18px;font-weight:700;">${audit.passed ? 'すべての安全性チェックに合格しました' : '注意が必要な項目があります'}</div>
+        <div style="font-size:13px;color:var(--text-secondary);margin-top:3px;">
+          スキャン済みファイル: ${audit.files_scanned}件 · 外部依存ライブラリ: 0件 · CSRF保護: 有効 · 認証ロック: ${audit.auth_enabled ? '有効' : 'オフ（設定画面から有効化可能）'}
+        </div>
+      </div>
+    </div>`;
+
+  document.getElementById("securityChecksList").innerHTML = audit.checks.map(c => `
+    <div class="settings-row">
+      <div>
+        <div class="settings-label">${escapeHtml(c.title)}</div>
+        <div class="settings-hint">${escapeHtml(c.detail)}</div>
+        ${c.issues && c.issues.length ? `<div style="color:var(--red);font-size:12px;margin-top:4px;">${c.issues.map(escapeHtml).join("<br>")}</div>` : ""}
+      </div>
+      <span class="badge ${c.passed ? 'badge-green' : 'badge-red'}">${c.passed ? '✓ 安全' : '要確認'}</span>
+    </div>`).join("");
+
+  document.getElementById("checksumsList").innerHTML = Object.entries(audit.checksums || {}).map(([file, hash]) => `
+    <div class="settings-row">
+      <div class="settings-label" style="font-family:var(--mono);font-size:13px;">${escapeHtml(file)}</div>
+      <span style="font-family:var(--mono);font-size:12px;color:var(--text-secondary);">${escapeHtml(hash)}</span>
+    </div>`).join("");
+}
+
+// =========================================================================
+// Actions & Modals
+// =========================================================================
+function nextFreePort(startPort) {
+  const used = new Set((STATE.system && STATE.system.runtime && STATE.system.runtime.used_ports) || []);
+  STATE.apps.forEach(a => { if (a.port) used.add(Number(a.port)); });
+  let p = Math.max(1024, startPort || 8080);
+  while (used.has(p) && p < 65000) p += 1;
+  return p;
+}
+
+function switchView(view) {
+  STATE.view = view;
+  const titles = { home:"ホーム", web:"Webサーバー", vpn:"VPN・Tailscale", store:"アプリストア", containers:"コンテナ管理", sdcard:"SDカード導入", security:"セキュリティ監査", settings:"設定" };
+  document.getElementById("pageTitle").textContent = titles[view] || "PiDeck";
+  document.querySelectorAll("main > section").forEach(s => s.classList.add("hidden"));
+  document.getElementById(`view-${view}`).classList.remove("hidden");
+  document.querySelectorAll(".nav-item, .dock-btn").forEach(b => b.classList.toggle("active", b.dataset.view === view));
+  toggleDrawer(false);
+  if (view === "security") loadSecurityAudit(false);
+  if (view === "vpn") loadTailscaleStatus();
+  if (view === "settings") loadInitialApps();
+}
+
+function toggleDrawer(open) {
+  document.getElementById("sidebar").classList.toggle("open", open);
+  document.getElementById("drawerBackdrop").classList.toggle("open", open);
+}
+
+function toggleTheme() {
+  const html = document.documentElement;
+  const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  html.setAttribute("data-theme", next);
+  syncThemeIcon();
+  try { localStorage.setItem("pideck_theme", next); } catch (_) {}
+}
+
+function openModal(title, html) {
+  document.getElementById("modalTitle").textContent = title;
+  document.getElementById("modalBody").innerHTML = html;
+  document.getElementById("modalBackdrop").classList.add("open");
+}
+function closeModal() { document.getElementById("modalBackdrop").classList.remove("open"); }
+
+function openSpotlight() {
+  openModal("Spotlight クイック検索", `
+    <div class="field">
+      <input class="input" id="spotlightInput" placeholder="アプリ名・機能・画面名を入力（例: Tailscale, Nginx, セキュリティ）" autofocus />
+    </div>
+    <div id="spotlightResults" style="display:flex;flex-direction:column;gap:4px;max-height:300px;overflow:auto;"></div>
+  `);
+  const inp = document.getElementById("spotlightInput");
+  const render = () => {
+    const q = inp.value.trim().toLowerCase();
+    const rows = [];
+    STATE.apps.forEach(a => {
+      if (!q || a.name.toLowerCase().includes(q) || (a.display_name || "").toLowerCase().includes(q)) {
+        rows.push(`<button class="spotlight-item" data-action="view-logs" data-app="${escapeHtml(a.name)}"><span><strong>${escapeHtml(a.display_name || a.name)}</strong>（稼働中のログを表示）</span><span class="badge badge-green">稼働中</span></button>`);
+      }
+    });
+    STATE.catalog.forEach(c => {
+      if (!q || c.name.toLowerCase().includes(q) || c.tagline.toLowerCase().includes(q) || c.category_label.toLowerCase().includes(q)) {
+        rows.push(`<button class="spotlight-item" data-action="open-install" data-tpl="${escapeHtml(c.id)}"><span><strong>${escapeHtml(c.name)}</strong> — ${escapeHtml(c.tagline)}</span><span class="badge badge-blue">ストア</span></button>`);
+      }
+    });
+    document.getElementById("spotlightResults").innerHTML = rows.length ? rows.slice(0, 8).join("") : `<div style="padding:12px;color:var(--text-secondary);font-size:13px;">一致する項目が見つかりませんでした。</div>`;
+  };
+  inp.addEventListener("input", render);
+  render();
+  setTimeout(() => inp.focus(), 30);
+}
+
+function exitNodeField(checked = false) {
+  return `<div class="field">
+    <label for="tailscaleExitNode"><input id="tailscaleExitNode" type="checkbox" ${checked ? "checked" : ""} /> この Pi を Exit Node として提供</label>
+    <p class="settings-hint">Tailscale に接続後、<a href="https://console.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Tailscale 管理画面</a>でこの端末の Exit Node を承認してください。</p>
+  </div>`;
+}
+
+function openInstallModal(tplId) {
+  const tpl = STATE.catalog.find(c => c.id === tplId);
+  if (!tpl) return;
+  const names = new Set(STATE.apps.map(app => app.name));
+  let suggestedName = tpl.id;
+  for (let suffix = 2; names.has(suggestedName); suffix++) suggestedName = `${tpl.id}-${suffix}`;
+  const suggestedPort = tpl.default_port ? nextFreePort(tpl.default_port) : 0;
+
+  const envFields = Object.entries(tpl.env || {}).map(([k, v]) => `
+    <div class="field">
+      <label>${escapeHtml(k)} <span style="font-weight:400;color:var(--text-tertiary);">${escapeHtml((tpl.env_hints && tpl.env_hints[k]) || "")}</span></label>
+      <input class="input" data-env-key="${escapeHtml(k)}" value="${escapeHtml(v)}" placeholder="${escapeHtml(k)}" />
+    </div>`).join("");
+
+  const firstPage = tplId === "nginx" && !STATE.apps.length;
+  openModal(firstPage ? "最初の Web ページを作る" : `${tpl.name} をインストール`, `
+    ${firstPage ? `<p>「インストールして起動」を押すと、本体に Nginx を追加します。用意されたページが開けたら完了です。</p>
+    <p class="settings-hint">ページは同じネットワークの端末からも開ける場合があります。</p>
+    <details style="margin:14px 0"><summary>名前やポート番号を変更する（任意）</summary>` : ""}
+    <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">${escapeHtml(tpl.notes || tpl.description)}</p>
+    <div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <span class="badge badge-green">✓ 公式検証済み</span>
+      <span style="font-family:var(--mono);font-size:12px;color:var(--text-secondary);">${escapeHtml(tpl.image)}</span>
+    </div>
+    <div class="field">
+      <label>サービス識別名（英数字・ハイフン）</label>
+      <input class="input" id="instName" value="${escapeHtml(suggestedName)}" />
+    </div>
+    ${tpl.default_port ? `
+    <div class="field">
+      <label>公開ポート番号（空きポートを自動提案）</label>
+      <input class="input" id="instPort" type="number" min="1" max="65535" value="${suggestedPort}" />
+      <div class="port-warn hidden" id="instPortWarn"></div>
+    </div>` : ""}
+    ${envFields}
+    ${tpl.id === "tailscale" ? exitNodeField() : ""}
+    ${firstPage ? "</details>" : ""}
+    <p id="installFeedback" role="status" aria-live="polite" style="overflow-wrap:anywhere"></p>
+    <div class="modal-actions">
+      <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
+      <button class="btn btn-primary" data-action="submit-install" data-tpl="${escapeHtml(tpl.id)}">インストールして起動</button>
+    </div>
+  `);
+  const portInp = document.getElementById("instPort");
+  if (portInp) {
+    portInp.addEventListener("input", () => {
+      const val = Number(portInp.value);
+      const clash = STATE.apps.find(a => Number(a.port) === val && val > 0);
+      const warn = document.getElementById("instPortWarn");
+      if (clash) {
+        warn.textContent = `⚠ ポート ${val} は「${clash.name}」が使用中です。空きポート例: ${nextFreePort(val + 1)}`;
+        warn.classList.remove("hidden");
+      } else {
+        warn.classList.add("hidden");
+      }
+    });
+  }
+}
+
+async function submitInstall(button) {
+  if (button.disabled) return;
+  const tplId = button.dataset.tpl;
+  const name = document.getElementById("instName").value.trim();
+  const portEl = document.getElementById("instPort");
+  const port = portEl ? Number(portEl.value) : 0;
+  const env = {};
+  document.querySelectorAll("[data-env-key]").forEach(inp => { env[inp.dataset.envKey] = inp.value.trim(); });
+  const tailscale_exit_node = document.getElementById("tailscaleExitNode")?.checked || undefined;
+  const feedback = document.getElementById("installFeedback");
+  const form = document.getElementById("modalBody");
+  const inputs = form.querySelectorAll("input");
+  const cancel = form.querySelector('[data-action="close-modal"]');
+  button.disabled = true;
+  cancel.textContent = "閉じる";
+  inputs.forEach(input => { input.disabled = true; });
+  feedback.textContent = "アプリを準備しています。初回はダウンロードに数分かかることがあります。";
+  const stillOpen = () => button.isConnected && document.getElementById("modalBackdrop").classList.contains("open");
+  try {
+    const result = await apiFetch("/api/apps/install", { method: "POST", body: JSON.stringify({ template_id: tplId, name, port, env, tailscale_exit_node }) });
+    if (stillOpen()) {
+      const url = appUrl(result.app);
+      openModal(`${result.app.display_name || result.app.name} を起動しました`, `
+        <p>${url ? "「ページを開く」で表示を確認できます。起動直後に開けないときは、少し待ってもう一度開いてください。" : "ホームで起動状態を確認できます。アプリからのお知らせは「ログ」に表示されます。"}</p>
+        <div class="modal-actions">
+          <button class="btn btn-soft" data-action="close-modal">閉じる</button>
+          <button class="btn btn-soft" data-action="view-logs" data-app="${escapeHtml(result.app.name)}">ログを見る</button>
+          ${url ? `<a class="btn btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener">ページを開く ↗</a>` : ""}
+        </div>`);
+    } else {
+      showToast(`${name} を起動しました`, "success");
+    }
+    await refreshAll(false);
+  } catch (err) {
+    if (!stillOpen()) { showToast(err.message, "error"); return; }
+    const advanced = form.querySelector("details");
+    if (advanced) advanced.open = true;
+    feedback.textContent = `インストールを確認してください。 ${err.message}`;
+    cancel.textContent = "キャンセル";
+    button.disabled = false;
+    inputs.forEach(input => { input.disabled = false; });
+  }
+}
+
+function openNewSiteModal() {
+  const suggestedPort = nextFreePort(8085);
+  openModal("新しい静的Webサイトを作成", `
+    <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">公式 Nginx (Alpine) コンテナで専用ポートのWebサイトを即座に公開します。</p>
+    <div class="field"><label>サイト名（例: portfolio, blog）</label><input class="input" id="siteName" value="my-site" /></div>
+    <div class="field"><label>公開ポート番号</label><input class="input" id="sitePort" type="number" value="${suggestedPort}" /><div class="port-warn hidden" id="sitePortWarn"></div></div>
+    <div class="field"><label>index.html の初期内容</label>
+      <textarea class="textarea" id="siteHtml">&lt;!doctype html&gt;
+&lt;html lang="ja"&gt;
+&lt;head&gt;&lt;meta charset="utf-8"&gt;&lt;title&gt;My Pi Site&lt;/title&gt;&lt;/head&gt;
+&lt;body style="font-family:-apple-system,sans-serif;text-align:center;padding:60px;"&gt;
+  &lt;h1&gt;Hello from Raspberry Pi!&lt;/h1&gt;
+  &lt;p&gt;PiDeckで公開中のWebサイトです。&lt;/p&gt;
+&lt;/body&gt;
+&lt;/html&gt;</textarea>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
+      <button class="btn btn-primary" data-action="submit-new-site">サイトを公開</button>
+    </div>
+  `);
+  bindPortWarning("sitePort", "sitePortWarn");
+}
+
+async function submitNewSite() {
+  const rawName = document.getElementById("siteName").value.trim() || "my-site";
+  const name = rawName.startsWith("site-") ? rawName : `site-${rawName}`;
+  const port = Number(document.getElementById("sitePort").value);
+  const static_html = document.getElementById("siteHtml").value;
+  try {
+    closeModal();
+    await apiFetch("/api/apps/install", {
+      method: "POST",
+      body: JSON.stringify({ template_id: "nginx", name, display_name: `Webサイト: ${rawName}`, port, static_html }),
+    });
+    showToast(`Webサイト「${rawName}」を公開しました`, "success");
+    await refreshAll(false);
+  } catch (err) { showToast(err.message, "error"); }
+}
+
+function showPageForm(app = null, documentData = null) {
+  const editing = Boolean(app);
+  const requestId = editing ? null : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+  const fields = documentData?.page || { title: "", body: "" };
+  openModal(editing ? "ページの文章を編集" : "Web ページを作る", `
+    <form id="pageForm">
+      <div class="field"><label for="pageTitleInput">タイトル</label>
+        <input class="input" id="pageTitleInput" maxlength="160" required placeholder="例：今週のお知らせ"></div>
+      <div class="field"><label for="pageBodyInput">本文</label>
+        <textarea class="textarea" style="font:inherit" id="pageBodyInput" maxlength="30000" placeholder="公開したい文章を入力してください"></textarea></div>
+      <details class="field"><summary>公開前に見え方を確認</summary>
+        <article class="page-preview"><h2></h2><p></p></article></details>
+      ${editing ? "" : '<p class="settings-hint">公開すると、同じネットワークの端末からページを開ける場合があります。</p>'}
+      ${editing ? `<details><summary>詳細な編集</summary><button type="button" class="btn btn-soft btn-sm" data-action="edit-html" data-app="${escapeHtml(app.name)}">保存済みの HTML を開く</button></details>` : ""}
+      <p role="status" id="pageFeedback"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-soft" data-action="close-modal">閉じる</button>
+        <button type="submit" class="btn btn-primary">${editing ? "変更を保存" : "ページを公開"}</button>
+      </div>
+    </form>`);
+  const form = document.getElementById("pageForm");
+  const title = form.querySelector("#pageTitleInput");
+  const body = form.querySelector("#pageBodyInput");
+  const feedback = form.querySelector("#pageFeedback");
+  const submit = form.querySelector('[type="submit"]');
+  title.value = fields.title;
+  body.value = fields.body;
+  function updatePreview() {
+    form.querySelector(".page-preview h2").textContent = title.value;
+    form.querySelector(".page-preview p").textContent = body.value;
+  }
+  form.addEventListener("input", updatePreview);
+  updatePreview();
+  title.focus();
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    if (!title.value.trim()) {
+      feedback.textContent = "タイトルを入力してください。";
+      title.focus();
+      return;
+    }
+    submit.disabled = true;
+    title.readOnly = body.readOnly = true;
+    feedback.textContent = editing ? "変更を保存しています…" : "ページを公開しています。初回は数分かかることがあります。";
+    const page = {title: title.value.trim(), body: body.value};
+    const here = () => form.isConnected && document.getElementById("modalBackdrop").classList.contains("open");
+    try {
+      const path = editing ? `/api/apps/${encodeURIComponent(app.name)}/html` : "/api/sites/page";
+      const result = await apiFetch(path, {
+        method: "POST", body: JSON.stringify(editing ? {page, revision: documentData.revision} : {...page, request_id: requestId}),
+      });
+      const saved = editing ? app : result.app;
+      const url = appUrl(saved);
+      const message = editing ? "ページの文章を保存しました" : "ページを公開しました";
+      if (here()) {
+        openModal(message, `
+          <p>${escapeHtml(page.title)}</p>
+          <div class="modal-actions">
+            <button class="btn btn-soft" data-action="close-modal">閉じる</button>
+            ${url && saved.status === "running" ? `<a class="btn btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener">ページを開く ↗</a>` : ""}
+          </div>`);
+      } else {
+        showToast(message, "success");
+      }
+      await refreshAll(false);
+    } catch (error) {
+      if (!here()) { showToast(error.message, "error"); return; }
+      feedback.textContent = error.message;
+      submit.disabled = false;
+      title.readOnly = body.readOnly = false;
+    }
+  });
+}
+
+async function openPageEditor(name, raw = false) {
+  openModal("ページを編集", '<p id="pageLoading" role="status">現在のページを読み込んでいます…</p>');
+  const loading = document.getElementById("pageLoading");
+  try {
+    const data = await apiFetch(`/api/apps/${encodeURIComponent(name)}/html`);
+    if (!loading.isConnected || !document.getElementById("modalBackdrop").classList.contains("open")) return;
+    const app = STATE.apps.find(item => item.name === name);
+    if (!app) { loading.textContent = "アプリの一覧を更新してから開き直してください。"; return; }
+    if (data.page && !raw) { showPageForm(app, data); return; }
+    if (!raw) {
+      openModal("このサイトを更新する", `
+        <p>このページには独自の HTML があります。編集済みのサイト一式を ZIP で選ぶと、今と同じアドレスで更新できます。</p>
+        <div class="modal-actions">
+          <button class="btn btn-soft" data-action="edit-html" data-app="${escapeHtml(name)}">HTML編集</button>
+          <button class="btn btn-primary" data-action="trigger-zip-update" data-app="${escapeHtml(name)}">ZIP更新</button>
+        </div>`);
+      return;
+    }
+    openModal(`HTML編集: ${name}`, `
+      <div class="field"><label for="editHtmlArea">index.html</label><textarea class="textarea" id="editHtmlArea" style="min-height:240px"></textarea></div>
+      <p id="htmlFeedback" role="status"></p>
+      <div class="modal-actions">
+        <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
+        <button class="btn btn-primary" id="saveRawHtml">保存して反映</button>
+      </div>`);
+    const area = document.getElementById("editHtmlArea");
+    const button = document.getElementById("saveRawHtml");
+    const feedback = document.getElementById("htmlFeedback");
+    area.value = data.html;
+    button.addEventListener("click", async () => {
+      button.disabled = area.readOnly = true;
+      try {
+        await apiFetch(`/api/apps/${encodeURIComponent(name)}/html`, {
+          method: "POST", body: JSON.stringify({html: area.value, revision: data.revision}),
+        });
+        if (area.isConnected) closeModal();
+        showToast("ページを保存しました", "success");
+      } catch (error) {
+        feedback.textContent = error.message;
+        button.disabled = area.readOnly = false;
+      }
+    });
+  } catch (error) {
+    loading.textContent = error.message;
+  }
+}
+
+function openCustomAppModal() {
+  const suggestedPort = nextFreePort(8095);
+  openModal("カスタムコンテナを追加", `
+    <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">任意のDocker Hub / GHCR公式イメージを指定して起動できます。</p>
+    <div class="field"><label>アプリ名（英数字・ハイフン）</label><input class="input" id="customName" placeholder="例: my-api" /></div>
+    <div class="field"><label>コンテナイメージ</label><input class="input" id="customImage" placeholder="例: docker.io/library/httpd:alpine" /></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+      <div class="field"><label>ホスト側ポート</label><input class="input" id="customHostPort" type="number" value="${suggestedPort}" /><div class="port-warn hidden" id="customPortWarn"></div></div>
+      <div class="field"><label>コンテナ側ポート</label><input class="input" id="customContainerPort" type="number" value="80" /></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
+      <button class="btn btn-primary" data-action="submit-custom">起動する</button>
+    </div>
+  `);
+  bindPortWarning("customHostPort", "customPortWarn");
+}
+
+function bindPortWarning(inputId, warnId, excludeApp = null) {
+  const inp = document.getElementById(inputId);
+  const warn = document.getElementById(warnId);
+  if (!inp || !warn) return;
+  const check = () => {
+    const val = Number(inp.value);
+    const serverPort = STATE.system && STATE.system.server ? Number(STATE.system.server.port) : 8090;
+    const usedSet = new Set((STATE.system && STATE.system.runtime && STATE.system.runtime.used_ports) || []);
+    const selfApp = excludeApp ? STATE.apps.find(a => a.name === excludeApp) : null;
+    if (selfApp && selfApp.port) usedSet.delete(Number(selfApp.port));
+    const clash = val > 0 && STATE.apps.find(a => a.name !== excludeApp && Number(a.port) === val);
+    if (val > 0 && val === serverPort) {
+      warn.textContent = `⚠ ポート ${val} は PiDeck 本体で使用中です。空きポート例: ${nextFreePort(val + 1)}`;
+      warn.classList.remove("hidden");
+    } else if (clash) {
+      warn.textContent = `⚠ ポート ${val} は「${clash.name}」が使用中です。空きポート例: ${nextFreePort(val + 1)}`;
+      warn.classList.remove("hidden");
+    } else if (val > 0 && usedSet.has(val)) {
+      warn.textContent = `⚠ ポート ${val} は他サービスの補助ポートとして使用中です。空きポート例: ${nextFreePort(val + 1)}`;
+      warn.classList.remove("hidden");
+    } else {
+      warn.classList.add("hidden");
+    }
+  };
+  inp.addEventListener("input", check);
+  check();
+}
+
+function openReconfigureModal(name) {
+  const app = STATE.apps.find(a => a.name === name);
+  if (!app) return;
+  const envEntries = Object.entries(app.env || {});
+  const envHtml = envEntries.map(([k, v]) => `
+    <div class="field">
+      <label>${escapeHtml(k)}</label>
+      <input class="input" data-reconf-env="${escapeHtml(k)}" value="${escapeHtml(v)}" />
+    </div>`).join("");
+  openModal(`サービス設定を変更: ${app.display_name || app.name}`, `
+    <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">表示名はすぐに反映されます。ポートや環境変数を変更すると、データを保持したままコンテナを再作成します。</p>
+    <div class="field"><label>表示名</label><input class="input" id="reconfDisplay" value="${escapeHtml(app.display_name || app.name)}" /></div>
+    ${app.protocol !== "vpn" ? `
+    <div class="field">
+      <label>公開ポート番号</label>
+      <input class="input" id="reconfPort" type="number" min="0" max="65535" value="${Number(app.port || 0)}" />
+      <div class="port-warn hidden" id="reconfPortWarn"></div>
+    </div>` : ""}
+    ${envHtml}
+    ${app.template_id === "tailscale" ? exitNodeField(app.tailscale_exit_node) : ""}
+    <div class="modal-actions">
+      <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
+      <button class="btn btn-primary" data-action="submit-reconfig" data-app="${escapeHtml(app.name)}">保存して再適用</button>
+    </div>
+  `);
+  bindPortWarning("reconfPort", "reconfPortWarn", app.name);
+}
+
+async function submitReconfigure(name) {
+  const display_name = document.getElementById("reconfDisplay").value.trim();
+  const portEl = document.getElementById("reconfPort");
+  const port = portEl ? Number(portEl.value) : undefined;
+  const env = {};
+  document.querySelectorAll("[data-reconf-env]").forEach(inp => { env[inp.dataset.reconfEnv] = inp.value.trim(); });
+  const exitNode = document.getElementById("tailscaleExitNode");
+  const wasExitNode = Boolean(STATE.apps.find(app => app.name === name)?.tailscale_exit_node);
+  const tailscale_exit_node = exitNode && exitNode.checked !== wasExitNode ? exitNode.checked : undefined;
+  try {
+    closeModal();
+    await apiFetch(`/api/apps/${encodeURIComponent(name)}/reconfigure`, {
+      method: "POST",
+      body: JSON.stringify({ display_name, port, env, tailscale_exit_node }),
+    });
+    showToast(`${name} の設定を更新しました`, "success");
+    await refreshAll(false);
+  } catch (err) { showToast(err.message, "error"); }
+}
+
+let _PENDING_ZIP_UPDATE_APP = null;
+
+function openZipDeployConfirm(file) {
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith(".zip")) {
+    showToast(".zip ファイルを選択してください", "error");
+    return;
+  }
+  const stem = file.name.replace(/\.zip$/i, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "my-site";
+  const suggestedPort = nextFreePort(8085);
+  window._PENDING_DEPLOY_ZIP_FILE = file;
+  openModal("ZIP からサイトを公開", `
+    <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">選択中: <strong>${escapeHtml(file.name)}</strong> (${(file.size / 1024).toFixed(1)} KB)<br>単一フォルダ入り ZIP も自動で展開ルートを調整して公開します。</p>
+    <div class="field"><label>サイト識別名（英数字・ハイフン）</label><input class="input" id="zipSiteName" value="${escapeHtml(stem)}" /></div>
+    <div class="field"><label>公開ポート番号</label><input class="input" id="zipSitePort" type="number" value="${suggestedPort}" /><div class="port-warn hidden" id="zipSitePortWarn"></div></div>
+    <div class="modal-actions">
+      <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
+      <button class="btn btn-primary" data-action="submit-zip-deploy">展開して公開する</button>
+    </div>
+  `);
+  bindPortWarning("zipSitePort", "zipSitePortWarn");
+}
+
+async function submitZipDeploy() {
+  const file = window._PENDING_DEPLOY_ZIP_FILE;
+  if (!file) return;
+  const rawName = (document.getElementById("zipSiteName").value || "my-site").trim();
+  const port = Number(document.getElementById("zipSitePort").value || 8085);
+  closeModal();
+  showToast(`${file.name} を展開して公開しています...`, "info");
+  try {
+    const url = `/api/sites/deploy-zip?name=${encodeURIComponent(rawName)}&port=${encodeURIComponent(port)}&display_name=${encodeURIComponent("Webサイト: " + rawName)}`;
+    const resp = await fetch(url, { method: "POST", headers: { "Content-Type": "application/zip" }, body: file });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "公開に失敗しました");
+    showToast(`「${rawName}」を公開しました（${data.files_extracted}ファイル展開）`, "success");
+    window._PENDING_DEPLOY_ZIP_FILE = null;
+    await refreshAll(false);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function handleZipUpdateFile(file) {
+  const appName = _PENDING_ZIP_UPDATE_APP;
+  _PENDING_ZIP_UPDATE_APP = null;
+  if (!file || !appName) return;
+  if (!file.name.toLowerCase().endsWith(".zip")) {
+    showToast(".zip ファイルを選択してください", "error");
+    return;
+  }
+  showToast(`${appName} を ${file.name} で更新中...`, "info");
+  try {
+    const resp = await fetch(`/api/apps/${encodeURIComponent(appName)}/upload-zip`, {
+      method: "POST",
+      headers: { "Content-Type": "application/zip" },
+      body: file,
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "更新に失敗しました");
+    showToast(`${appName} を更新しました（${data.files_extracted}ファイル展開）`, "success");
+    await refreshAll(false);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function handleImportBackup(file) {
+  if (!file) return;
+  try {
+    showToast("バックアップを復元しています…", "info");
+    const dataBackup = !file.name.toLowerCase().endsWith(".json");
+    const res = dataBackup
+      ? await apiFetch("/api/backup/restore-data", { method: "POST", headers: { "Content-Type": "application/gzip" }, body: file })
+      : await apiFetch("/api/backup/import", { method: "POST", body: JSON.stringify(JSON.parse(await file.text())) });
+    openModal("バックアップの復元結果", `
+      <p>${res.imported.length} 件のアプリを復元しました。</p>
+      ${res.skipped.length ? `<p>スキップしたアプリ</p><ul>${res.skipped.map(item => `<li>${escapeHtml(item.name)} — ${escapeHtml(item.reason)}</li>`).join("")}</ul>` : ""}
+    `);
+    await refreshAll(false);
+  } catch (err) {
+    showToast(`復元エラー: ${err.message}`, "error");
+  }
+}
+
+async function submitCustomApp() {
+  const name = document.getElementById("customName").value.trim();
+  const image = document.getElementById("customImage").value.trim();
+  const port = Number(document.getElementById("customHostPort").value);
+  const container_port = Number(document.getElementById("customContainerPort").value);
+  try {
+    closeModal();
+    await apiFetch("/api/apps/install", { method: "POST", body: JSON.stringify({ name, image, port, container_port }) });
+    showToast(`${name} を起動しました`, "success");
+    await refreshAll(false);
+  } catch (err) { showToast(err.message, "error"); }
+}
+
+async function controlApp(name, action) {
+  try {
+    await apiFetch(`/api/apps/${encodeURIComponent(name)}/${action}`, { method: "POST", body: "{}" });
+    const labels = { start:"起動しました", stop:"停止しました", restart:"再起動しました", update:"最新イメージへ更新しました", remove:"削除しました" };
+    showToast(`${name} を${labels[action] || "更新しました"}`, "success");
+    await refreshAll(false);
+  } catch (err) {
+    showToast(err.message, "error");
+    await refreshAll(false);
+  }
+}
+
+function confirmRemoveApp(name) {
+  openModal("サービスの削除", `
+    <p style="margin:0 0 12px;font-size:14px;">「<strong>${escapeHtml(name)}</strong>」のコンテナを削除しますか？（保存済みのデータフォルダは安全のため残ります）</p>
+    <div class="modal-actions">
+      <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
+      <button class="btn btn-danger" data-action="exec-remove" data-app="${escapeHtml(name)}">削除する</button>
+    </div>
+  `);
+}
+
+async function openLogsModal(name) {
+  openModal(`ログ: ${name}`, `
+    <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+      <input class="input" id="logFilterInput" placeholder="ログをキーワードで絞り込み..." style="flex:1;min-width:160px;padding:7px 11px;font-size:13px;" />
+      <button class="btn btn-soft btn-sm" data-action="view-logs" data-app="${escapeHtml(name)}">再読込</button>
+      <button class="btn btn-soft btn-sm" data-action="copy-logs">コピー</button>
+    </div>
+    <p class="settings-hint">最新の120行を表示します。「再読込」で新しいログを確認できます。</p>
+    <div class="terminal" id="logTerminal">読み込み中...</div>
+  `);
+  const terminal = document.getElementById("logTerminal");
+  const filter = document.getElementById("logFilterInput");
+  try {
+    const data = await apiFetch(`/api/apps/${encodeURIComponent(name)}/logs?tail=120`);
+    if (!terminal.isConnected) return;
+    const lines = data.lines || [];
+    const renderLogs = () => {
+      const q = filter.value.trim().toLowerCase();
+      const shown = q ? lines.filter(l => l.toLowerCase().includes(q)) : lines;
+      terminal.textContent = shown.length ? shown.join("\n") : "(一致するログがありません)";
+    };
+    filter.addEventListener("input", renderLogs);
+    renderLogs();
+  } catch (err) { terminal.textContent = `取得エラー: ${err.message}`; }
+}
+
+function downloadCustomUserData() {
+  const host = document.getElementById("sdHostname").value.trim().replace(/[^a-zA-Z0-9-]/g, "").replace(/^-+|-+$/g, "") || "pideck";
+  const port = Number(document.getElementById("sdPort").value || 8090);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    showToast("待受ポートには 1〜65535 の整数を入力してください。", "error");
+    return;
+  }
+  const ssid = document.getElementById("sdWifiSsid").value.trim();
+  const pass = document.getElementById("sdWifiPass").value;
+  const tsKey = document.getElementById("sdTsAuthKey").value.trim();
+  const uiPass = document.getElementById("sdUiPass").value;
+  const apps = Array.from(document.querySelectorAll(".sd-pre-app:checked")).map(el => el.value).join(",");
+  const shellQuote = value => "'" + value.replace(/'/g, "'\\''") + "'";
+  const wifiCommand = ssid ? `\n    nmcli dev wifi connect ${shellQuote(ssid)} password ${shellQuote(pass)} || true` : "";
+  const yaml = `#cloud-config
+hostname: ${JSON.stringify(host)}
+manage_etc_hosts: true
+
+runcmd:
+  - |
+    set -eu${wifiCommand}
+    export PIDECK_PORT=${port}
+    export PIDECK_PREINSTALL_APPS="${apps}"
+    export TS_HOSTNAME="${host}"
+    export TS_AUTHKEY=${shellQuote(tsKey)}
+    export PIDECK_PASSWORD=${shellQuote(uiPass)}
+    for candidate in /boot/firmware/pideck /boot/pideck /boot/efi/pideck; do
+      if [ -f "\${candidate}/sd_card_boot/pideck-firstboot.sh" ]; then
+        bash "\${candidate}/sd_card_boot/pideck-firstboot.sh" "\${candidate}"
+        exit 0
+      fi
+    done
+    echo 'PiDeck の配布ファイルが見つかりません。 https://github.com/Naya-Kami/Pi-Deck' >&2
+    exit 1
+`;
+  const blob = new Blob([yaml], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "user-data";
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast("SDカード用 user-data をダウンロードしました", "success");
+}
+
+function openCommandModal(name) {
+  const app = STATE.apps.find(a => a.name === name);
+  if (!app) return;
+  const cmd = app.run_command || "(コマンド情報なし)";
+  const fw = app.port ? `sudo firewall-cmd --add-port=${app.port}/tcp --permanent && sudo firewall-cmd --reload` : "# ポート開放不要";
+  openModal(`実行コマンド確認: ${name}`, `
+    <p style="margin:0 0 10px;font-size:13px;color:var(--text-secondary);">PiDeckが実際に実行する透明性の高いコンテナ起動コマンドです（機密キーはマスク済み）。</p>
+    <div class="terminal" id="cmdPreviewBox">${escapeHtml(cmd)}</div>
+    <p style="margin:14px 0 6px;font-size:12.5px;color:var(--text-secondary);">Fedora (firewalld) でLAN公開する場合のポート許可コマンド:</p>
+    <div class="terminal">${escapeHtml(fw)}</div>
+    <div class="modal-actions">
+      <button class="btn btn-soft" data-action="copy-cmd">コマンドをコピー</button>
+      <button class="btn btn-primary" data-action="close-modal">閉じる</button>
+    </div>
+  `);
+}
+
+function openAuthConfigModal() {
+  openModal("ダッシュボードのロック設定", `
+    <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">パスワードを設定すると、PBKDF2-HMAC-SHA256で安全にハッシュ化して保存されます。</p>
+    <div class="field"><label>新しいパスワード（4文字以上）</label><input class="input" id="newAuthPass" type="password" placeholder="4文字以上のパスワード" /></div>
+    <div class="modal-actions">
+      ${STATE.authEnabled && !STATE.system?.server?.password_required ? `<button class="btn btn-danger" data-action="save-auth" data-enable="0">ロックを解除</button>` : ""}
+      <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
+      <button class="btn btn-primary" data-action="save-auth" data-enable="1">ロックを有効化</button>
+    </div>
+  `);
+}
+
+async function saveAuthConfig(enabled) {
+  const password = enabled ? document.getElementById("newAuthPass").value : "";
+  try {
+    await apiFetch("/api/auth/configure", { method: "POST", body: JSON.stringify({ enabled, password }) });
+    closeModal();
+    showToast(enabled ? "ダッシュボードをロックしました" : "ロックを無効にしました", "success");
+    await refreshAll(false);
+  } catch (err) { showToast(err.message, "error"); }
+}
+
+async function submitLogin() {
+  const password = document.getElementById("loginPassword").value;
+  try {
+    await apiFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) });
+    document.getElementById("loginBackdrop").classList.remove("open");
+    document.getElementById("initialSetupHint").classList.add("hidden");
+    document.getElementById("loginPassword").value = "";
+    showToast("ロックを解除しました", "success");
+    await refreshAll(false);
+  } catch (err) { showToast(err.message, "error"); }
+}
+
+async function exportBackup() {
+  try {
+    const data = await apiFetch("/api/backup/export");
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "pideck-backup.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("設定バックアップを書き出しました", "success");
+  } catch (err) { showToast(err.message, "error"); }
+}
+
+function openDataBackup() {
+  openModal("アプリと保存データのバックアップ", `
+    <p>稼働中のコンテナはデータのコピー中だけ順番に停止します。アプリのキーや保存データを含むため、ファイルは安全な場所に保存してください。</p>
+    <div class="modal-actions">
+      <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
+      <a class="btn btn-primary" href="/api/backup/data" download target="_blank" rel="noopener">バックアップを作成</a>
+    </div>
+  `);
+}
+
+async function loadInitialApps() {
+  const results = document.getElementById("initialAppResults");
+  try {
+    const data = await apiFetch("/api/setup/apps");
+    results.innerHTML = data.items.map(item => {
+      const installed = STATE.apps.some(app => app.name === item.id);
+      const failed = item.status === "failed" && !installed;
+      const label = STATE.catalog.find(t => t.id === item.id)?.name || item.id;
+      return `<div class="settings-row" style="flex-wrap:wrap">
+        <div><div class="settings-label">${escapeHtml(label)}</div>
+        <div class="settings-hint">${installed ? "導入済み" : failed ? escapeHtml(item.detail) : "現在は登録されていません"}</div></div>
+        ${failed ? `<button class="btn btn-soft btn-sm" data-action="retry-initial-app" data-app="${escapeHtml(item.id)}">再試行</button>` : ""}
+      </div>`;
+    }).join("") || '<div class="settings-row">初期導入の記録はありません。</div>';
+  } catch (err) {
+    results.textContent = err.message;
+  }
+}
+
+async function retryInitialApp(button) {
+  button.disabled = true;
+  try {
+    await apiFetch("/api/setup/retry", { method: "POST", body: JSON.stringify({ id: button.dataset.app }) });
+    showToast("初期アプリを導入しました", "success");
+    await refreshAll(false);
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    await loadInitialApps();
+    button.disabled = false;
+  }
+}
+
+async function checkReadiness(button) {
+  const results = document.getElementById("readinessResults");
+  results.classList.remove("hidden");
+  button.disabled = true;
+  results.textContent = "配布ファイルと実行環境を確認中…";
+  try {
+    const data = await apiFetch("/api/setup/readiness");
+    const failedFiles = data.files.filter(item => !item.ok);
+    const row = item => `<div class="settings-row" style="flex-wrap:wrap">
+      <div><div class="settings-label">${escapeHtml(item.name)} · ${item.ok ? "確認済み" : "要確認"}</div>
+      <div class="settings-hint">${escapeHtml(item.detail)}</div>
+      ${!item.ok && item.command ? `<code>${escapeHtml(item.command)}</code>` : ""}</div>
+      ${!item.ok ? `<a class="btn btn-soft btn-sm" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">入手方法</a>` : ""}
+    </div>`;
+    results.innerHTML = `<div class="settings-row">
+      配布ファイル ${data.files.length - failedFiles.length} / ${data.files.length} 件確認
+      <a href="${escapeHtml(data.repository)}" target="_blank" rel="noopener noreferrer">配布元</a>
+    </div>${[...failedFiles, ...data.runtime, ...data.images].map(row).join("")}`;
+    await refreshAll(false);
+  } catch (err) {
+    results.textContent = err.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+let checkingTailscale = false;
+
+async function loadTailscaleStatus() {
+  const panel = document.getElementById("tailscaleStatus");
+  if (checkingTailscale) return;
+  checkingTailscale = true;
+  try {
+    const data = await apiFetch("/api/tailscale/status");
+    const labels = { Running: "接続中", NeedsLogin: "未ログイン", NeedsMachineAuth: "端末の承認待ち",
+                     Starting: "接続中…", Stopped: "停止中", NoState: "起動中",
+                     unavailable: "状態を取得できません。起動状態とログを確認してください。" };
+    panel.innerHTML = data.items.map(item => `<div class="settings-row" style="flex-wrap:wrap">
+      <div><div class="settings-label">${escapeHtml(item.node_name || item.display_name)}</div>
+      <div class="settings-hint">${labels[item.state] || "接続状態を取得できません"} ${escapeHtml((item.ips || []).join(" / "))}</div>
+      ${item.exit_requested && item.state === "Running" ? `<div class="settings-hint">${item.exit_available ? "Exit Node を提供中" : "Exit Node の承認を確認してください"}</div>` : ""}
+      </div>
+      ${item.auth_url ? `<a class="btn btn-primary btn-sm" href="${escapeHtml(item.auth_url)}" target="_blank" rel="noopener noreferrer">Tailscale にログイン</a>` : ""}
+      ${item.exit_requested || item.state === "NeedsMachineAuth" ? '<a class="btn btn-soft btn-sm" href="https://console.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Tailscale 管理画面</a>' : ""}
+    </div>`).join("") || '<div class="settings-row">アプリストアから Tailscale を導入できます。</div>';
+  } catch (err) {
+    panel.textContent = err.message;
+  } finally {
+    checkingTailscale = false;
+  }
+}
+
+async function loadSecurityAudit(notify = false) {
+  try {
+    STATE.audit = await apiFetch("/api/security/audit");
+    renderSecurityAudit();
+    if (notify) showToast("安全性スキャンが完了しました", "success");
+  } catch (err) { showToast(err.message, "error"); }
+}
+
+let refreshing = false;
+
+async function refreshAll(notify = false) {
+  if (refreshing) return;
+  refreshing = true;
+  const notice = document.getElementById("connectionNotice");
+  const indicator = document.getElementById("engineStatusText");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  const options = { signal: controller.signal };
+  try {
+    const [sys, cat, apps] = await Promise.all([
+      apiFetch("/api/system", options),
+      apiFetch("/api/catalog", options),
+      apiFetch("/api/apps", options),
+    ]);
+    STATE.system = sys;
+    STATE.catalog = cat.items || [];
+    STATE.apps = apps.items || [];
+    renderSystem();
+    renderAppsAndViews();
+    notice.classList.add("hidden");
+    if (STATE.view === "vpn") loadTailscaleStatus();
+    if (STATE.view === "security") await loadSecurityAudit(false);
+    if (notify) showToast("最新状態に更新しました", "info");
+  } catch (err) {
+    controller.abort();
+    if (err.message === "認証が必要です") {
+      notice.classList.add("hidden");
+      indicator.textContent = "ログインが必要です";
+    } else {
+      notice.classList.remove("hidden");
+      indicator.textContent = "接続を再試行中";
+      document.getElementById("connectionMessage").textContent = "本体との通信が途切れました。ZIP で起動した場合は起動した端末を開いたままにしてください。別の端末では同じ Wi-Fi に接続して「再接続」を押してください。";
+      if (notify) showToast(err.message, "error");
+    }
+  } finally {
+    clearTimeout(timer);
+    refreshing = false;
+  }
+}
+
+// =========================================================================
+// Delegated Event Handlers (Zero inline onclick injection risk)
+// =========================================================================
+document.addEventListener("click", (ev) => {
+  if (ev.target && ev.target.id === "modalBackdrop") { closeModal(); return; }
+  const btn = ev.target.closest("[data-action]");
+  if (!btn) return;
+  const act = btn.dataset.action;
+  if (act === "nav") switchView(btn.dataset.view);
+  else if (act === "open-drawer") toggleDrawer(true);
+  else if (act === "close-drawer") toggleDrawer(false);
+  else if (act === "toggle-theme") toggleTheme();
+  else if (act === "refresh") refreshAll(true);
+  else if (act === "open-spotlight") openSpotlight();
+  else if (act === "open-custom") openCustomAppModal();
+  else if (act === "compose-page") showPageForm();
+  else if (act === "edit-page") openPageEditor(btn.dataset.app);
+  else if (act === "open-new-site") openNewSiteModal();
+  else if (act === "open-install") openInstallModal(btn.dataset.tpl);
+  else if (act === "submit-install") submitInstall(btn);
+  else if (act === "submit-new-site") submitNewSite();
+  else if (act === "submit-custom") submitCustomApp();
+  else if (act === "edit-html") openPageEditor(btn.dataset.app, true);
+  else if (act === "view-logs") openLogsModal(btn.dataset.app);
+  else if (act === "view-cmd") openCommandModal(btn.dataset.app);
+  else if (act === "copy-cmd") {
+    const txt = document.getElementById("cmdPreviewBox").textContent;
+    copyText(txt).then(ok => showToast(ok ? "コマンドをコピーしました" : "コピーに失敗しました", ok ? "success" : "error"));
+  }
+  else if (act === "open-reconfig") openReconfigureModal(btn.dataset.app);
+  else if (act === "submit-reconfig") submitReconfigure(btn.dataset.app);
+  else if (act === "trigger-import") { const inp = document.getElementById("importBackupInput"); inp.value = ""; inp.click(); }
+  else if (act === "trigger-zip-deploy") { const inp = document.getElementById("deployZipInput"); inp.value = ""; inp.click(); }
+  else if (act === "submit-zip-deploy") submitZipDeploy();
+  else if (act === "trigger-zip-update") { _PENDING_ZIP_UPDATE_APP = btn.dataset.app; const inp = document.getElementById("updateZipInput"); inp.value = ""; inp.click(); }
+  else if (act === "copy-logs") {
+    const txt = document.getElementById("logTerminal").textContent;
+    copyText(txt).then(ok => showToast(ok ? "ログをコピーしました" : "コピーに失敗しました", ok ? "success" : "error"));
+  }
+  else if (act === "download-userdata") downloadCustomUserData();
+  else if (act === "copy-fedora-cmd") {
+    copyText("sudo bash /boot/efi/pideck/sd_card_boot/pideck-firstboot.sh").then(() => showToast("Fedora用コマンドをコピーしました", "success"));
+  }
+  else if (act === "ctrl-app") controlApp(btn.dataset.app, btn.dataset.ctrl);
+  else if (act === "confirm-remove") confirmRemoveApp(btn.dataset.app);
+  else if (act === "exec-remove") { closeModal(); controlApp(btn.dataset.app, "remove"); }
+  else if (act === "filter-store") {
+    STATE.storeFilter = btn.dataset.cat;
+    document.querySelectorAll("#storeFilter .seg-btn").forEach(b => b.classList.toggle("active", b.dataset.cat === STATE.storeFilter));
+    renderAppsAndViews();
+  }
+  else if (act === "rescan-security") loadSecurityAudit(true);
+  else if (act === "open-auth-config") openAuthConfigModal();
+  else if (act === "lock-now") {
+    apiFetch("/api/auth/logout", { method: "POST", body: "{}" }).finally(() => {
+      document.getElementById("loginBackdrop").classList.add("open");
+      showToast("画面をロックしました", "info");
+    });
+  }
+  else if (act === "copy-lan-url") {
+    const url = getLanUrl();
+    if (!url) return;
+    copyText(url).then(ok => showToast(ok ? "自宅Wi-Fi用URLをコピーしました" : "コピーに失敗しました", ok ? "success" : "error"));
+  }
+  else if (act === "copy-ts-url") {
+    const port = (STATE.system && STATE.system.server && STATE.system.server.port) || 8090;
+    const tsIp = STATE.system?.metrics?.tailscale_host?.ip;
+    if (!tsIp) { showToast("Pi 本体の Tailscale が未接続です", "error"); }
+    else { copyText(`http://${tsIp}:${port}`).then(ok => showToast(ok ? "外出先(Tailscale)用URLをコピーしました" : "コピーに失敗しました", ok ? "success" : "error")); }
+  }
+  else if (act === "save-auth") saveAuthConfig(btn.dataset.enable === "1");
+  else if (act === "submit-login") submitLogin();
+  else if (act === "export-backup") exportBackup();
+  else if (act === "export-data-backup") openDataBackup();
+  else if (act === "diagnose") {
+    switchView("settings");
+    const check = document.querySelector('[data-action="check-readiness"]');
+    check.scrollIntoView({block: "center"});
+    checkReadiness(check);
+  }
+  else if (act === "check-readiness") checkReadiness(btn);
+  else if (act === "retry-initial-app") retryInitialApp(btn);
+  else if (act === "refresh-tailscale") loadTailscaleStatus();
+  else if (act === "close-modal") closeModal();
+});
+
+document.addEventListener("change", (ev) => {
+  const el = ev.target;
+  if (!el || !el.dataset.change) return;
+  if (el.dataset.change === "toggle-theme") toggleTheme();
+  else if (el.dataset.change === "toggle-app") controlApp(el.dataset.app, el.checked ? "start" : "stop");
+  else if (el.dataset.change === "import-backup") handleImportBackup(el.files && el.files[0]);
+  else if (el.dataset.change === "deploy-zip-file") openZipDeployConfirm(el.files && el.files[0]);
+  else if (el.dataset.change === "update-zip-file") handleZipUpdateFile(el.files && el.files[0]);
+});
+
+document.addEventListener("keydown", (ev) => {
+  if (location.protocol === "file:") return;
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
+    ev.preventDefault();
+    openSpotlight();
+  } else if (ev.key === "Escape") {
+    closeModal();
+  } else if (ev.key === "Enter" && document.activeElement && document.activeElement.id === "loginPassword") {
+    submitLogin();
+  }
+});
+
+async function bootstrap() {
+  try {
+    if (localStorage.getItem("pideck_theme") === "dark") {
+      document.documentElement.setAttribute("data-theme", "dark");
+    }
+  } catch (_) {}
+  syncThemeIcon();
+
+  if (location.protocol === "file:") {
+    document.getElementById("fileHelp").classList.remove("hidden");
+    return;
+  }
+  document.querySelector(".shell").classList.remove("hidden");
+  document.getElementById("connectionNotice").classList.remove("hidden");
+  await refreshAll(false);
+  window.addEventListener("online", () => refreshAll(false));
+  setInterval(() => {
+    const locked = document.getElementById("loginBackdrop").classList.contains("open");
+    if (!document.hidden && !locked) refreshAll(false);
+  }, 10000);
+}
+
+const dz = document.getElementById("webZipDropzone");
+if (dz) {
+  ["dragenter", "dragover"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("dragover"); }));
+  ["dragleave", "drop"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("dragover"); }));
+  dz.addEventListener("drop", e => {
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) openZipDeployConfirm(f);
+  });
+}
+
+bootstrap();
+</script>
+</body>
+</html>

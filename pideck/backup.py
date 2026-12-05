@@ -1,0 +1,183 @@
+"""Portable backups of registered apps and their bind-mounted data."""
+
+import gzip
+import io
+import json
+import os
+import posixpath
+import shutil
+import tarfile
+import tempfile
+from pathlib import Path, PurePosixPath
+from typing import BinaryIO
+
+from runtime import ContainerRuntime, sanitize_name
+
+MAX_MANIFEST = 2 * 1024 * 1024
+FORMAT = "pideck-data-v1"
+
+
+def _check_link(path: PurePosixPath, linkname: str, *, relative: bool) -> None:
+    destination = posixpath.normpath(posixpath.join(str(path.parent), linkname) if relative else linkname)
+    prefix = f"apps/{path.parts[1]}"
+    if not linkname or linkname.startswith("/") or (destination != prefix and not destination.startswith(prefix + "/")):
+        raise ValueError(f"アプリのデータ領域外を指すリンクが含まれています: {path}")
+
+
+def _safe_member(member: tarfile.TarInfo) -> tarfile.TarInfo:
+    path = PurePosixPath(member.name)
+    if path.is_absolute() or len(path.parts) < 2 or path.parts[0] != "apps" or ".." in path.parts:
+        raise ValueError("不正なバックアップパスです。")
+    if member.issym() or member.islnk():
+        _check_link(path, member.linkname, relative=member.issym())
+    elif not (member.isfile() or member.isdir()):
+        raise ValueError(f"バックアップに対応していないファイル形式です: {member.name}")
+    return member
+
+
+def write_backup(runtime: ContainerRuntime, target: BinaryIO) -> None:
+    with runtime._lock, tarfile.open(fileobj=target, mode="w:gz", compresslevel=3) as archive:
+        apps = []
+        for app in runtime._state["apps"].values():
+            name = app["name"]
+            status = runtime._live_container_status(name)
+            if status in ("unknown", "paused", "restarting", "removing"):
+                raise RuntimeError(f"{name} の状態を確定できません。状態を確認してから再実行してください。")
+            settings = {field: app.get(field) for field in ("name", "template_id", "image", "port", "container_port",
+                                                             "category", "display_name", "env")}
+            settings["start"] = status == "running"
+            apps.append(settings)
+        data = json.dumps({"format": FORMAT, "apps": apps}, ensure_ascii=False).encode()
+        if len(data) > MAX_MANIFEST:
+            raise ValueError("バックアップに含まれるアプリ設定が大きすぎます。")
+        manifest = tarfile.TarInfo("manifest.json")
+        manifest.size = len(data)
+        archive.addfile(manifest, io.BytesIO(data))
+
+        for settings in apps:
+            name = settings["name"]
+            folder = runtime.apps_dir / name
+            if not folder.is_dir() or folder.is_symlink():
+                raise RuntimeError(f"{name} のデータフォルダを確認してください。")
+            should_resume = settings["start"]
+            if should_resume:
+                _container_action(runtime, "stop", name)
+            try:
+                archive.add(folder, arcname=f"apps/{name}", filter=_safe_member)
+            finally:
+                if should_resume:
+                    _container_action(runtime, "start", name)
+
+
+def _container_action(runtime: ContainerRuntime, action: str, name: str) -> None:
+    result = runtime._run_cmd([action, f"pideck-{name}"], timeout=60)
+    if result.returncode != 0:
+        raise RuntimeError(f"{name} の {action} に失敗しました: {result.stderr.strip()}")
+
+
+def _manifest(archive: tarfile.TarFile) -> dict[str, dict]:
+    first = archive.next()
+    if first is None or first.name != "manifest.json" or not first.isfile() or first.size > MAX_MANIFEST:
+        raise ValueError("有効な PiDeck データバックアップを選んでください。")
+    manifest = json.load(archive.extractfile(first))
+    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT or not isinstance(manifest.get("apps"), list):
+        raise ValueError("このバックアップの形式に対応していません。")
+    apps = {}
+    for app in manifest["apps"]:
+        name = app.get("name") if isinstance(app, dict) else None
+        if not isinstance(name, str) or name != sanitize_name(name) or name in apps:
+            raise ValueError("バックアップのアプリ名が不正です。")
+        if not isinstance(app.get("start"), bool):
+            raise ValueError("バックアップの起動状態が不正です。")
+        apps[name] = app
+    return apps
+
+
+def _restore_metadata(path: Path, member: tarfile.TarInfo) -> None:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        os.chown(path, member.uid, member.gid, follow_symlinks=False)
+    if not member.issym():
+        path.chmod(member.mode & 0o777)
+        os.utime(path, (member.mtime, member.mtime))
+
+
+def _unpack(archive: tarfile.TarFile, stage: Path, apps: dict[str, dict]) -> None:
+    seen = set()
+    directories = []
+    links = []
+    free = shutil.disk_usage(stage).free
+    while member := archive.next():
+        _safe_member(member)
+        path = PurePosixPath(member.name)
+        if path.parts[1] not in apps or path in seen or (len(path.parts) == 2 and not member.isdir()):
+            raise ValueError("バックアップのファイル一覧が不正です。")
+        seen.add(path)
+        dest = stage.joinpath(*path.parts[1:])
+        if member.isdir():
+            dest.mkdir(parents=True, exist_ok=True)
+            directories.append((dest, member))
+        elif member.issym() or member.islnk():
+            links.append((dest, member))
+        else:
+            free -= member.size
+            if free < 0:
+                raise ValueError("復元に必要なディスクの空き容量がありません。")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with archive.extractfile(member) as data, dest.open("xb") as out:
+                shutil.copyfileobj(data, out, length=1024 * 1024)
+            _restore_metadata(dest, member)
+    # Create links after writing files so extraction never follows an archive symlink.
+    for dest, member in links:
+        app_root = stage / dest.relative_to(stage).parts[0]
+        if dest.parent.resolve() != dest.parent:
+            raise ValueError("リンク配下への復元には対応していません。")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if member.islnk():
+            target = stage.joinpath(*PurePosixPath(member.linkname).parts[1:])
+            if not target.is_file() or target.resolve() != target or not target.is_relative_to(app_root):
+                raise ValueError("バックアップ内のハードリンクが不正です。")
+            os.link(target, dest)
+        else:
+            dest.symlink_to(member.linkname)
+        _restore_metadata(dest, member)
+    for dest, member in links:
+        app_root = stage / dest.relative_to(stage).parts[0]
+        if member.issym() and not dest.resolve().is_relative_to(app_root):
+            raise ValueError("アプリのデータ領域外を指すリンクが含まれています。")
+    for dest, member in reversed(directories):
+        _restore_metadata(dest, member)
+    if any(not (stage / name).is_dir() for name in apps):
+        raise ValueError("バックアップにアプリのデータフォルダがありません。")
+
+
+def restore_backup(runtime: ContainerRuntime, source: BinaryIO) -> dict:
+    with tempfile.TemporaryDirectory(prefix=".pideck-restore-", dir=runtime.apps_dir) as tmp:
+        stage = Path(tmp)
+        try:
+            with gzip.GzipFile(fileobj=source) as decoded:
+                with tarfile.open(fileobj=decoded, mode="r|") as archive:
+                    apps = _manifest(archive)
+                    _unpack(archive, stage, apps)
+                while decoded.read(1024 * 1024):
+                    pass  # Verify the gzip trailer before changing the app registry.
+        except (tarfile.TarError, gzip.BadGzipFile, EOFError, TypeError, OverflowError, RuntimeError) as exc:
+            raise ValueError("バックアップを読み取れません。") from exc
+        restored = []
+        skipped = []
+        with runtime._lock:
+            for name, settings in apps.items():
+                target = runtime.apps_dir / name
+                if target.exists() or target.is_symlink() or name in runtime._state["apps"]:
+                    skipped.append({"name": name, "reason": "同名のアプリまたは保存データがあります。"})
+                    continue
+                try:
+                    (stage / name).rename(target)
+                    try:
+                        runtime.install_from_backup(settings, full=True)
+                    except Exception:
+                        target.rename(stage / name)
+                        raise
+                    restored.append(name)
+                except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as exc:
+                    skipped.append({"name": name, "reason": str(exc)})
+        return {"imported": restored, "skipped": skipped}

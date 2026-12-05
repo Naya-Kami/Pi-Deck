@@ -14,6 +14,7 @@ from tkinter import ttk
 PORT = 8090
 URL = f"http://127.0.0.1:{PORT}"
 SERVER = Path(__file__).with_name("server.py")
+PACKAGE = "https://github.com/Naya-Kami/Pi-Deck/raw/refs/heads/main/pideck-desktop.deb"
 
 
 def dashboard_is_ready():
@@ -46,12 +47,24 @@ class Launcher:
         ttk.Label(panel, textvariable=self.message, wraplength=400, justify="left").pack(anchor="w", pady=14)
         self.open_button = ttk.Button(panel, text="管理画面を開く", command=self.open_browser, state="disabled")
         self.open_button.pack(anchor="w")
+        self.download_button = ttk.Button(panel, text="デスクトップ版を再取得", command=lambda: webbrowser.open(PACKAGE))
         self.close_button = ttk.Button(panel, text="閉じる", command=self.close)
         self.close_button.pack(anchor="e", pady=(16, 0))
         window.protocol("WM_DELETE_WINDOW", self.close)
         window.after(50, self.start)
 
     def start(self):
+        try:
+            from readiness import check_files
+
+            files, _ = check_files(SERVER.parent)
+            missing = [item["name"] for item in files if not item["ok"]]
+        except (ImportError, SyntaxError):
+            missing = ["readiness.py"]
+        if missing:
+            self.message.set(f"配布ファイルを確認できません。デスクトップ版を入れ直してください。\n{', '.join(missing)}")
+            self.download_button.pack(anchor="w", pady=(8, 0))
+            return
         if dashboard_is_ready():
             self.ready()
             return

@@ -1,0 +1,22 @@
+#cloud-config
+# PiDeck Zero-Touch SD Card Auto-Installer (v1.4)
+# 初回起動時に PiDeck 本体 + Tailscale + Nginx + Uptime Kuma を自動セットアップします。
+
+hostname: pideck
+manage_etc_hosts: true
+
+runcmd:
+  - |
+    set -eu
+    export PIDECK_PORT=8090
+    export PIDECK_PREINSTALL_APPS="tailscale,nginx,uptime-kuma"
+    export TS_HOSTNAME="pideck"
+    export TS_AUTHKEY=""
+    for candidate in /boot/firmware/pideck /boot/pideck /boot/efi/pideck; do
+      if [ -f "${candidate}/sd_card_boot/pideck-firstboot.sh" ]; then
+        bash "${candidate}/sd_card_boot/pideck-firstboot.sh" "${candidate}"
+        exit 0
+      fi
+    done
+    echo 'PiDeck の配布ファイルが見つかりません。 https://github.com/Naya-Kami/Pi-Deck' >&2
+    exit 1
