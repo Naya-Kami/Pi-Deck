@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PiDeck
+Comment=本体のアプリをブラウザで管理します
+Exec=/usr/bin/python3 /usr/share/pideck-desktop/launcher.py
+Icon=network-server
+Terminal=false
+Categories=System;
+Keywords=PiDeck;Raspberry Pi;サーバー;
