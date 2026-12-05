@@ -1,5 +1,5 @@
 Package: pideck-desktop
-Version: 1.7.0-1
+Version: 1.7.0-2
 Architecture: all
 Maintainer: PiDeck project <noreply@github.com>
 Depends: python3 (>= 3.10), python3-tk, podman | docker.io | docker-ce, xdg-utils
