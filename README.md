@@ -2,7 +2,28 @@
 
 Raspberry Pi OS 向けの自宅サーバー管理画面です。スマホや PC からコンテナの起動・停止、Web サイトの公開、バックアップ、Tailscale の設定ができます。
 
-## ダウンロードとセットアップ
+## 本体ですぐに開く（Linux）
+
+PiDeck をすでにインストールした Pi では、本体のブラウザで **http://127.0.0.1:8090** を開きます。別の端末で管理する場合は、下のセットアップ手順を使ってください。
+
+初めて自分の Linux PC で使う場合は、[配布 ZIP をダウンロード](https://github.com/Naya-Kami/Pi-Deck/raw/refs/heads/main/pideck-rpi-server.zip)し、保存先のフォルダーで「端末で開く」を選びます。Python 3.10 以上で次のコマンドを実行してください。
+
+```sh
+python3 pideck-rpi-server.zip
+```
+
+端末を開いたまま、同じ本体のブラウザで **http://127.0.0.1:8090** を開きます。ZIP を展開済みなら、展開したフォルダーで `python3 .` と入力できます。終了は端末で **Ctrl+C**。次回も同じコマンドで開けます。設定とアプリのデータは `~/.pideck` に保存されます。
+
+| こんなとき | 次にすること |
+| --- | --- |
+| HTML を開いて「本体で PiDeck を開く」と出た | 本体で PiDeck を起動し、「本体の管理画面を開く」を押します。 |
+| 端末に「ポートは使用中」と出た | まず本体で上記の URL を開き、すでに PiDeck が動いているか確認します。別のサービスが使っている場合は `python3 pideck-rpi-server.zip --port 8091` と入力し、端末に出た URL を開きます。 |
+| 「アプリを動かす準備が必要です」と出た | 「本体の状態を確認する」を押し、Docker / Podman の行を確認します。表示された手順のあと「必要ファイルを確認」をもう一度押します。 |
+| 最初のアプリを追加したい | ホームの「アプリを追加」から選び、「インストールして起動」を押します。 |
+| アプリが動かない | 「コンテナ管理」→ 対象アプリの「ログ」で直近120行を確認できます。「再読込」で最新分を取得し、キーワードで絞り込めます。 |
+| PiDeck 自体の起動状況を知りたい | ZIP 起動時は起動した端末を確認します。下のインストーラーで導入した場合は Pi の端末で `journalctl -u pideck.service -n 50 --no-pager`、初回セットアップの記録は `sudo tail -n 50 /var/log/pideck-firstboot.log` で見られます。 |
+
+## Raspberry Pi に常設してスマホや別の PC から管理する
 
 [配布 ZIP](pideck-rpi-server.zip) をダウンロードします。Raspberry Pi OS **64-bit** と Python 3.10 以降を使います。ZIP には管理画面、セットアップに必要なファイル、ARM64 の Nginx と Tailscale のイメージが入っています。Docker や Avahi の導入が必要な場合と、Uptime Kuma や追加アプリのイメージ取得にはインターネット接続が必要です。セットアップ時や各アプリを追加したときに自動で取得します。
 
@@ -71,14 +92,6 @@ Wi-Fi が切れたときは画面に「再接続」が表示され、PiDeck は�
 3. Tailscale 管理画面の対象端末で **Edit route settings → Use as exit node** を有効にします。PiDeck の「状態を確認」で「Exit Node を提供中」が表示されたら、同じ Tailnet に接続したスマホや PC の Tailscale アプリで Pi を Exit Node に選びます。[Tailscale の公式手順](https://tailscale.com/docs/features/exit-nodes/configure)
 
 PiDeck の標準コンテナはユーザースペースでインターネット通信を転送します。外出先から PiDeck 管理画面の URL を直接開くには、Pi 本体にも Tailscale を設定します。[Tailscale のルーティング方式](https://tailscale.com/docs/reference/kernel-vs-userspace-routers)
-
-## PC でデモを試す
-
-ZIP を展開したディレクトリで実行し、同じ PC のブラウザで `http://127.0.0.1:8090` を開きます。デモではコンテナ操作をシミュレートします。
-
-```sh
-python3 pideck/server.py --demo --host 127.0.0.1 --port 8090 --data-dir ./demo-data
-```
 
 ## テスト
 
