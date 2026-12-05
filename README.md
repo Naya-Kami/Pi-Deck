@@ -1,14 +1,10 @@
 # PiDeck
 
-## 作業一覧
-
-- [ ] 確認済みの内容だけを使用手順にまとめ、GitHub 上の案内とダウンロードできる配布物を照合する。
-
 Raspberry Pi OS を主な対象にした自宅サーバー管理画面です。スマホや PC からコンテナの起動・停止、サイト公開、バックアップ、Tailscale の設定ができます。
 
 ## Raspberry Pi に常設してスマホや別の PC から管理する
 
-Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オフライン版 `pideck-rpi-offline.zip` には Docker・Avahi の依存パッケージと、ARM64 の Nginx・Tailscale・Uptime Kuma が入っています。Trixie 以外や標準版 `pideck-rpi-server.zip` を使う場合は、セットアップが不足分をオンラインで取得します。Tailscale のアカウントへの接続や、アプリストアから追加するイメージの取得にはネット接続が必要です。[GitHub Releases](https://github.com/Naya-Kami/Pi-Deck/releases) · [標準版 ZIP](https://github.com/Naya-Kami/Pi-Deck/raw/refs/heads/main/pideck-rpi-server.zip)
+Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オフライン版 `pideck-rpi-offline.zip` には Docker・Avahi の依存パッケージと、ARM64 の Nginx・Tailscale・Uptime Kuma が入っています。Trixie 以外や標準版 `pideck-rpi-server.zip` を使う場合は、セットアップが不足分をオンラインで取得します。Tailscale のアカウントへの接続や、アプリストアから追加するイメージの取得にはネット接続が必要です。[オフライン版 ZIP（721 MiB）](https://github.com/Naya-Kami/Pi-Deck/releases/download/v1.8.0/pideck-rpi-offline.zip) · [標準版 ZIP](https://github.com/Naya-Kami/Pi-Deck/releases/download/v1.8.0/pideck-rpi-server.zip)
 
 1. Raspberry Pi Imager で Raspberry Pi OS を書き込み、離れた PC から作業する場合は「リモートアクセス」で SSH を有効にします。Imager で設定したユーザー名とホスト名を使います。[Raspberry Pi Imager](https://www.raspberrypi.com/documentation/computers/imager.html)
 2. PC から ZIP を Pi に送って SSH で接続します。`USER` と `HOST` は自分の設定に置き換えてください。`HOST.local` が見つからない場合は Pi の LAN IP を使います。
