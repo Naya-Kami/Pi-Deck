@@ -8,12 +8,14 @@ import posixpath
 import shutil
 import tarfile
 import tempfile
+import zlib
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
 from runtime import ContainerRuntime, sanitize_name
 
 MAX_MANIFEST = 2 * 1024 * 1024
+MAX_BACKUP_MEMBERS = 25_000
 FORMAT = "pideck-data-v1"
 
 
@@ -35,8 +37,16 @@ def _safe_member(member: tarfile.TarInfo) -> tarfile.TarInfo:
     return member
 
 
+def _write_filter(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
+    if member.isfifo() or member.ischr() or member.isblk():
+        return None
+    return _safe_member(member)
+
+
 def write_backup(runtime: ContainerRuntime, target: BinaryIO) -> None:
     with runtime._lock, tarfile.open(fileobj=target, mode="w:gz", compresslevel=3) as archive:
+        if shutil.disk_usage(runtime.data_dir).free < 8 * 1024 * 1024:
+            raise RuntimeError("バックアップを作成するためのディスク空き容量が不足しています。")
         apps = []
         for app in runtime._state["apps"].values():
             name = app["name"]
@@ -59,11 +69,13 @@ def write_backup(runtime: ContainerRuntime, target: BinaryIO) -> None:
             folder = runtime.apps_dir / name
             if not folder.is_dir() or folder.is_symlink():
                 raise RuntimeError(f"{name} のデータフォルダを確認してください。")
+            if shutil.disk_usage(runtime.data_dir).free < 8 * 1024 * 1024:
+                raise RuntimeError("バックアップを作成するためのディスク空き容量が不足しています。")
             should_resume = settings["start"]
             if should_resume:
                 _container_action(runtime, "stop", name)
             try:
-                archive.add(folder, arcname=f"apps/{name}", filter=_safe_member)
+                archive.add(folder, arcname=f"apps/{name}", filter=_write_filter)
             finally:
                 if should_resume:
                     _container_action(runtime, "start", name)
@@ -106,7 +118,11 @@ def _unpack(archive: tarfile.TarFile, stage: Path, apps: dict[str, dict]) -> Non
     directories = []
     links = []
     free = shutil.disk_usage(stage).free
+    count = 0
     while member := archive.next():
+        count += 1
+        if count > MAX_BACKUP_MEMBERS:
+            raise ValueError("バックアップ内のファイル数が上限を超えています。")
         _safe_member(member)
         path = PurePosixPath(member.name)
         if path.parts[1] not in apps or path in seen or (len(path.parts) == 2 and not member.isdir()):
@@ -119,12 +135,15 @@ def _unpack(archive: tarfile.TarFile, stage: Path, apps: dict[str, dict]) -> Non
         elif member.issym() or member.islnk():
             links.append((dest, member))
         else:
-            free -= member.size
-            if free < 0:
+            if member.size > free:
                 raise ValueError("復元に必要なディスクの空き容量がありません。")
             dest.parent.mkdir(parents=True, exist_ok=True)
             with archive.extractfile(member) as data, dest.open("xb") as out:
-                shutil.copyfileobj(data, out, length=1024 * 1024)
+                while chunk := data.read(1024 * 1024):
+                    free -= len(chunk)
+                    if free < 0:
+                        raise ValueError("復元に必要なディスクの空き容量がありません。")
+                    out.write(chunk)
             _restore_metadata(dest, member)
     # Create links after writing files so extraction never follows an archive symlink.
     for dest, member in links:
@@ -160,7 +179,18 @@ def restore_backup(runtime: ContainerRuntime, source: BinaryIO) -> dict:
                     _unpack(archive, stage, apps)
                 while decoded.read(1024 * 1024):
                     pass  # Verify the gzip trailer before changing the app registry.
-        except (tarfile.TarError, gzip.BadGzipFile, EOFError, TypeError, OverflowError, RuntimeError) as exc:
+        except (
+            tarfile.TarError,
+            gzip.BadGzipFile,
+            zlib.error,
+            EOFError,
+            TypeError,
+            OverflowError,
+            RuntimeError,
+            FileExistsError,
+            IsADirectoryError,
+            NotADirectoryError,
+        ) as exc:
             raise ValueError("バックアップを読み取れません。") from exc
         restored = []
         skipped = []

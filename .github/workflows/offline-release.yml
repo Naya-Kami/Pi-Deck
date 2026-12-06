@@ -3,7 +3,7 @@ name: Build PiDeck offline ZIP
 on:
   push:
     tags:
-      - v1.8.0
+      - "v*"
 
 permissions:
   contents: write

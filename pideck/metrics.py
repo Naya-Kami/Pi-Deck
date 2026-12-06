@@ -109,7 +109,7 @@ def _read_os_pretty_name() -> str:
         try:
             for line in os_release.read_text(encoding="utf-8").splitlines():
                 if line.startswith("PRETTY_NAME="):
-                    return line.split("=", 1)[1].strip().strip('"')
+                    return line.split("=", 1)[1].strip().strip('"').strip("'")
         except Exception:
             pass
     return f"{platform.system()} {platform.release()}"

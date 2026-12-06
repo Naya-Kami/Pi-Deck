@@ -153,7 +153,7 @@ APP_CATALOG: List[Dict[str, Any]] = [
         "env_hints": {
             "WG_HOST": "自宅のグローバルIPまたはDDNSドメイン（例: home.example.com）",
         },
-        "cap_add": ["NET_ADMIN", "SYS_MODULE"],
+        "cap_add": ["NET_ADMIN"],
         "sysctls": {
             "net.ipv4.conf.all.src_valid_mark": "1",
             "net.ipv4.ip_forward": "1",
@@ -175,8 +175,8 @@ APP_CATALOG: List[Dict[str, Any]] = [
         "default_port": 3000,
         "container_port": 3000,
         "extra_ports": [
-            {"host": 5353, "container": 53, "proto": "tcp"},
-            {"host": 5353, "container": 53, "proto": "udp"},
+            {"host": 5335, "container": 53, "proto": "tcp"},
+            {"host": 5335, "container": 53, "proto": "udp"},
         ],
         "protocol": "http",
         "icon": "shield-check",
@@ -189,7 +189,7 @@ APP_CATALOG: List[Dict[str, Any]] = [
         "cap_add": [],
         "network_mode": "bridge",
         "arm64_verified": True,
-        "notes": "初期セットアップ画面はポート3000で開きます。systemd-resolvedやRootless制限との衝突を避けるため既定DNSポートは5353です。",
+        "notes": "初期セットアップ画面はポート3000で開きます。systemd-resolvedやAvahi (mDNS)・Rootless制限との衝突を避けるため既定DNSポートは5335です。",
     },
     {
         "id": "uptime-kuma",
@@ -283,6 +283,15 @@ def is_trusted_image(image: str) -> bool:
         return False
     if "/" not in normalized:
         normalized = f"docker.io/library/{normalized}"
-    elif normalized.count("/") == 1 and "." not in normalized.split("/")[0]:
-        normalized = f"docker.io/{normalized}"
-    return any(normalized.startswith(prefix) for prefix in TRUSTED_REGISTRIES)
+    elif normalized.count("/") == 1:
+        first = normalized.split("/", 1)[0]
+        if "." not in first and ":" not in first and first != "localhost":
+            normalized = f"docker.io/{normalized}"
+    for prefix in TRUSTED_REGISTRIES:
+        if normalized.startswith(prefix):
+            rest = normalized[len(prefix):]
+            if "/" in rest:
+                return False
+            repo = rest.split("@", 1)[0].split(":", 1)[0]
+            return bool(repo)
+    return False

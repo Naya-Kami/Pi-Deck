@@ -19,6 +19,9 @@ from typing import Dict, List, Optional
 SESSION_TTL_SECONDS = 60 * 60 * 12  # 12 hours
 RATE_LIMIT_WINDOW_SEC = 60
 RATE_LIMIT_MAX_ATTEMPTS = 5
+MAX_PASSWORD_CHARS = 256
+MAX_SESSIONS = 128
+MAX_FAILED_IPS = 1024
 
 
 class AuthManager:
@@ -32,7 +35,12 @@ class AuthManager:
 
     def _load(self) -> None:
         with self._lock:
-            if self.config_path.exists():
+            if self.config_path.exists() and not self.config_path.is_symlink():
+                try:
+                    if (self.config_path.stat().st_mode & 0o077) != 0:
+                        self.config_path.chmod(0o600)
+                except OSError:
+                    pass
                 try:
                     data = json.loads(self.config_path.read_text(encoding="utf-8"))
                     self._enabled: bool = bool(data.get("enabled", False))
@@ -54,12 +62,14 @@ class AuthManager:
             return self._enabled
 
     def _save(self, enabled: bool, salt: str, password_hash: str) -> None:
-        self.config_path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.config_path.parent.exists():
+            self.config_path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         payload = {"enabled": enabled, "salt": salt, "password_hash": password_hash}
         fd, tmp = tempfile.mkstemp(prefix=".pideck-auth-", dir=self.config_path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 json.dump(payload, stream, indent=2)
+            os.chmod(tmp, 0o600)
             os.replace(tmp, self.config_path)
         finally:
             Path(tmp).unlink(missing_ok=True)
@@ -92,6 +102,16 @@ class AuthManager:
     def record_failed_login(self, client_ip: str) -> None:
         now = time.time()
         with self._lock:
+            if client_ip not in self._failed_attempts and len(self._failed_attempts) >= MAX_FAILED_IPS:
+                stale = [
+                    ip for ip, ts in self._failed_attempts.items()
+                    if not any(now - t < RATE_LIMIT_WINDOW_SEC for t in ts)
+                ]
+                for ip in stale:
+                    self._failed_attempts.pop(ip, None)
+                if len(self._failed_attempts) >= MAX_FAILED_IPS:
+                    oldest_ip = min(self._failed_attempts, key=lambda ip: max(self._failed_attempts[ip], default=0.0))
+                    self._failed_attempts.pop(oldest_ip, None)
             recent = [t for t in self._failed_attempts.get(client_ip, []) if now - t < RATE_LIMIT_WINDOW_SEC]
             recent.append(now)
             self._failed_attempts[client_ip] = recent
@@ -101,8 +121,10 @@ class AuthManager:
             self._failed_attempts.pop(client_ip, None)
 
     def set_password(self, password: str) -> None:
-        if len(password) < 4:
+        if not isinstance(password, str) or len(password) < 4:
             raise ValueError("パスワードは4文字以上にしてください。")
+        if len(password) > MAX_PASSWORD_CHARS:
+            raise ValueError(f"パスワードが長すぎます（{MAX_PASSWORD_CHARS}文字以内）。")
         with self._lock:
             salt = secrets.token_hex(16)
             self._save(True, salt, self._hash_password(password, salt))
@@ -114,18 +136,29 @@ class AuthManager:
             self._save(False, "", "")
 
     def verify_password(self, password: str) -> bool:
+        if not isinstance(password, str) or len(password) > MAX_PASSWORD_CHARS:
+            return False
         with self._lock:
-            if not self.enabled:
-                return not self.password_required
-            if not self.salt or not self.password_hash:
-                return False
-            candidate = self._hash_password(password, self.salt)
-            return hmac.compare_digest(candidate, self.password_hash)
+            enabled = self.enabled
+            password_required = self.password_required
+            salt = self.salt
+            password_hash = self.password_hash
+        if not enabled:
+            return not password_required
+        if not salt or not password_hash:
+            return False
+        candidate = self._hash_password(password, salt)
+        return hmac.compare_digest(candidate, password_hash)
 
     def create_session(self) -> str:
+        now = time.time()
         with self._lock:
+            self.sessions = {k: exp for k, exp in self.sessions.items() if exp > now}
+            if len(self.sessions) >= MAX_SESSIONS:
+                oldest = min(self.sessions, key=self.sessions.get)
+                self.sessions.pop(oldest, None)
             token = secrets.token_urlsafe(32)
-            self.sessions[token] = time.time() + SESSION_TTL_SECONDS
+            self.sessions[token] = now + SESSION_TTL_SECONDS
             return token
 
     def validate_session(self, token: Optional[str]) -> bool:

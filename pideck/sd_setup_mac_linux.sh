@@ -11,6 +11,11 @@ fi
 
 TARGET="${1:-}"
 TSKEY="${2:-}"
+if [[ "${TSKEY}" == *$'\n'* || "${TSKEY}" == *$'\r'* ]]; then
+  echo "[エラー] Tailscale Auth Key に改行を含めることはできません。" >&2
+  exit 1
+fi
+TSKEY_QUOTED="'${TSKEY//\'/\'\\\'\'}'"
 
 if [[ -z "${TARGET}" ]]; then
   echo "使い方: bash sd_setup_mac_linux.sh <SDカードのブートマウント先> [任意: Tailscale Auth Key]"
@@ -55,7 +60,7 @@ runcmd:
     export PIDECK_PORT=8090
     export PIDECK_PREINSTALL_APPS="tailscale,nginx,uptime-kuma"
     export TS_HOSTNAME="pideck"
-    export TS_AUTHKEY="${TSKEY}"
+    export TS_AUTHKEY=${TSKEY_QUOTED}
     for candidate in /boot/firmware/pideck /boot/pideck /boot/efi/pideck; do
       if [ -f "\${candidate}/sd_card_boot/pideck-firstboot.sh" ]; then
         bash "\${candidate}/sd_card_boot/pideck-firstboot.sh" "\${candidate}"
