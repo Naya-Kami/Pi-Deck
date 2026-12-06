@@ -116,7 +116,9 @@ class PublishedSiteTest(unittest.TestCase):
                 # Export while Nginx is running, then restore to a separate
                 # data directory as on a replacement SD card.
                 data = io.BytesIO()
-                write_backup(runtime, data)
+                # Exercise the same engine copy used for container-owned volumes.
+                with patch("backup._readable_tree", return_value=False):
+                    write_backup(runtime, data)
                 self.assertEqual(read_page(url), b"edited")
                 runtime.control_app(name, "remove")
                 destination = ContainerRuntime(Path(tmp) / "replacement")

@@ -18,13 +18,62 @@ from backup import restore_backup, write_backup
 from auth import AuthManager
 from preinstall import install_initial_app, read_setup_results
 from readiness import OFFLINE_URL, STANDARD_URL, check_files
+from registry_lock import RegistryInUse
+from server import create_server
 from runtime import ContainerRuntime
 
 
-from engine_fixture import isolated_engine
+from engine_fixture import command, isolated_engine
 
 
 class DeliveryTest(unittest.TestCase):
+    @isolated_engine()
+    def test_server_owns_registry_until_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with create_server("127.0.0.1", 0, directory) as first:
+                first.runtime.install_app("nginx", "kept", None)
+                with self.assertRaises(RegistryInUse):
+                    create_server("127.0.0.1", 0, directory)
+            with create_server("127.0.0.1", 0, directory) as reopened:
+                self.assertEqual(["kept"], [app["name"] for app in reopened.runtime.list_apps()])
+
+    @isolated_engine()
+    def test_failed_site_reinstall_keeps_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = ContainerRuntime(Path(tmp))
+            runtime.install_app("nginx", "site-kept", None, static_html="original")
+            runtime.control_app("site-kept", "remove")
+            for failed in ("create", "start"):
+                def fail(rt, args, timeout=120):
+                    if args[0] == failed:
+                        return subprocess.CompletedProcess(args, 1, stdout="", stderr="simulated failure")
+                    return command(rt, args, timeout)
+                with patch.object(ContainerRuntime, "_run_cmd", fail), self.assertRaises(RuntimeError):
+                    runtime.install_app("nginx", "site-kept", None, static_html="replacement")
+                self.assertEqual("original", (runtime.apps_dir / "site-kept/html/index.html").read_text())
+                self.assertEqual([], runtime.list_apps())
+
+    @isolated_engine()
+    def test_settings_restore_uses_live_status_and_supports_older_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = ContainerRuntime(Path(tmp) / "source")
+            source.install_app("nginx", "web", None)
+            with patch.object(source, "_live_container_status", return_value="exited"):
+                settings = source.export_backup()
+            self.assertEqual("exited", settings["apps"][0]["status"])
+            for status, expected in (("exited", "stopped"), ("stopped", "stopped"),
+                                     ("running", "running"), (None, "running")):
+                app = settings["apps"][0].copy()
+                if status is None:
+                    del app["status"]
+                else:
+                    app["status"] = status
+                target = ContainerRuntime(Path(tmp) / str(status))
+                result = target.import_backup(dict(settings, apps=[app]))
+                self.assertEqual(["web"], result["imported"])
+                self.assertEqual(expected, target.list_apps()[0]["status"])
+
     def test_bundle_manifest_reports_a_missing_file(self):
         release = Path(__file__).resolve().parents[1]
         checks, bundles = check_files(release)

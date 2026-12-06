@@ -105,6 +105,18 @@ def _site_index(web_dir: Path) -> Path:
     return htm if not html.is_file() and htm.is_file() else html
 
 
+def _write_site_index(index_file: Path, content: str) -> None:
+    stream = tempfile.NamedTemporaryFile(dir=index_file.parent, mode="w", encoding="utf-8", delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content)
+        tmp.chmod(0o644)
+        tmp.replace(index_file)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _make_web_directory_readable(path: Path) -> None:
     # A web worker in the container may have a different UID.
     mode = stat.S_IMODE(path.stat().st_mode)
@@ -381,6 +393,8 @@ class ContainerRuntime:
         start: bool = True,
     ) -> Dict[str, Any]:
         with self._lock:
+            if static_html is not None and not isinstance(static_html, str):
+                raise ValueError("HTML を文字列で指定してください。")
             tpl = get_app_template(template_id) if template_id else None
             if tpl:
                 app_name = sanitize_name(name or tpl["id"])
@@ -437,6 +451,7 @@ class ContainerRuntime:
             for v in volumes:
                 (app_dir / v["host"]).mkdir(parents=True, exist_ok=True)
 
+            initial_html = static_html
             if static_html is not None or app_name.startswith("site-") or editable_web_sub:
                 web_sub = editable_web_sub or "html"
                 editable_web_sub = web_sub
@@ -444,12 +459,8 @@ class ContainerRuntime:
                 web_dir.mkdir(parents=True, exist_ok=True)
                 _make_web_directory_readable(web_dir)
                 index_file = web_dir / "index.html"
-                if static_html is not None:
-                    index_file.write_text(static_html, encoding="utf-8")
-                    index_file.chmod(0o644)
-                elif not index_file.exists() and not (web_dir / "index.htm").exists():
-                    index_file.write_text(legacy_starter(escape(str(app_display))), encoding="utf-8")
-                    index_file.chmod(0o644)
+                if static_html is None and not index_file.exists() and not (web_dir / "index.htm").exists():
+                    initial_html = legacy_starter(escape(str(app_display)))
 
             record = {
                 "name": app_name,
@@ -495,7 +506,15 @@ class ContainerRuntime:
                         raise RuntimeError(f"コンテナの起動に失敗しました: {proc.stderr.strip()}")
                 self._state["apps"][app_name] = record
                 self._save_state()
-            except (OSError, RuntimeError):
+                # Publish only after the container and its registration succeeded.
+                if initial_html is not None:
+                    try:
+                        _write_site_index(index_file, initial_html)
+                    except (OSError, ValueError):
+                        del self._state["apps"][app_name]
+                        self._save_state()
+                        raise
+            except (OSError, ValueError, RuntimeError):
                 self._state["apps"].pop(app_name, None)
                 if container_id:
                     self._run_cmd(["rm", "-f", container_id], timeout=30)
@@ -883,15 +902,7 @@ class ContainerRuntime:
             web_dir.mkdir(parents=True, exist_ok=True)
             _make_web_directory_readable(web_dir)
             index_file = _site_index(web_dir)
-            stream = tempfile.NamedTemporaryFile(dir=web_dir, mode="w", encoding="utf-8", delete=False)
-            tmp = Path(stream.name)
-            try:
-                with stream:
-                    stream.write(html_content)
-                tmp.chmod(0o644)
-                tmp.replace(index_file)
-            finally:
-                tmp.unlink(missing_ok=True)
+            _write_site_index(index_file, html_content)
             if update_name:
                 rec["display_name"] = page_title
             rec.setdefault("logs", []).append(f"[{clean}] Updated {index_file.name} ({len(html_content)} chars)")
@@ -937,7 +948,7 @@ class ContainerRuntime:
             return {
                 "format": "pideck-backup-v1",
                 "exported_at": int(time.time()),
-                "apps": [self._public_record(a) for a in self._state.get("apps", {}).values()],
+                "apps": self.list_apps(),
             }
 
     def install_from_backup(self, item: Dict[str, Any], *, full: bool = False) -> Dict[str, Any]:
@@ -964,7 +975,7 @@ class ContainerRuntime:
             category=item.get("category", "custom"),
             display_name=item.get("display_name"),
             dns_port=dns_port,
-            start=not full or item.get("start", True),
+            start=item["start"] if full else item.get("status", "running") == "running",
         )
 
     def import_backup(self, payload: Dict[str, Any]) -> Dict[str, Any]:
