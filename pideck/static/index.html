@@ -755,12 +755,12 @@
           <div class="card step-card">
             <div class="step-num">1</div>
             <div class="settings-label">SDカードへコピー</div>
-            <div class="settings-hint">配布 ZIP の <code>pideck/</code> フォルダだけを <code>bootfs</code> にコピーし、Imager が作った <code>user-data</code> と <code>meta-data</code> を使います。</div>
+            <div class="settings-hint">標準版は <code>pideck/</code> を空き容量のある <code>bootfs</code> にコピーします。オフライン版は Linux PC で ZIP を <code>rootfs の var/tmp/</code> にコピーするか、USB メモリや scp で Pi のホームに渡します。</div>
           </div>
           <div class="card step-card">
             <div class="step-num">2</div>
             <div class="settings-label">Pi を起動して SSH で接続</div>
-            <div class="settings-hint">Imager で設定したユーザーで接続し、<code>sudo bash /boot/firmware/pideck/sd_card_boot/pideck-firstboot.sh</code> を実行します。</div>
+            <div class="settings-hint">標準版を bootfs に置いた場合は <code>sudo bash /boot/firmware/pideck/sd_card_boot/pideck-firstboot.sh</code> を実行します。オフライン版は ZIP を <code>~/pideck-setup</code> に展開し、<code>sudo bash pideck-setup/install-pideck.sh</code> を実行します。展開手順は README にあります。</div>
           </div>
           <div class="card step-card">
             <div class="step-num">3</div>
@@ -1423,6 +1423,13 @@ function exitNodeField(checked = false) {
   </div>`;
 }
 
+function adguardDnsField(record) {
+  if ((record.template_id || record.id) !== "adguard-home") return "";
+  const dns = record.extra_ports.find(binding => binding.container === 53);
+  return `<div class="field"><label for="adguardDnsPort">DNS 公開ポート（TCP・UDP）</label>
+    <input class="input" id="adguardDnsPort" type="number" min="1" max="65535" value="${Number(dns.host)}" /></div>`;
+}
+
 function openInstallModal(tplId) {
   const tpl = STATE.catalog.find(c => c.id === tplId);
   if (!tpl) return;
@@ -1457,6 +1464,7 @@ function openInstallModal(tplId) {
       <input class="input" id="instPort" type="number" min="1" max="65535" value="${suggestedPort}" />
       <div class="port-warn hidden" id="instPortWarn"></div>
     </div>` : ""}
+    ${adguardDnsField(tpl)}
     ${envFields}
     ${tpl.id === "tailscale" ? exitNodeField() : ""}
     ${firstPage ? "</details>" : ""}
@@ -1491,6 +1499,7 @@ async function submitInstall(button) {
   const env = {};
   document.querySelectorAll("[data-env-key]").forEach(inp => { env[inp.dataset.envKey] = inp.value.trim(); });
   const tailscale_exit_node = document.getElementById("tailscaleExitNode")?.checked || undefined;
+  const dns_port = document.getElementById("adguardDnsPort")?.value;
   const feedback = document.getElementById("installFeedback");
   const form = document.getElementById("modalBody");
   const inputs = form.querySelectorAll("input");
@@ -1501,7 +1510,7 @@ async function submitInstall(button) {
   feedback.textContent = "アプリを準備しています。初回はダウンロードに数分かかることがあります。";
   const stillOpen = () => button.isConnected && document.getElementById("modalBackdrop").classList.contains("open");
   try {
-    const result = await apiFetch("/api/apps/install", { method: "POST", body: JSON.stringify({ template_id: tplId, name, port, env, tailscale_exit_node }) });
+    const result = await apiFetch("/api/apps/install", { method: "POST", body: JSON.stringify({ template_id: tplId, name, port, env, tailscale_exit_node, dns_port }) });
     if (stillOpen()) {
       const url = appUrl(result.app);
       openModal(`${result.app.display_name || result.app.name} を起動しました`, `
@@ -1660,7 +1669,7 @@ async function openPageEditor(name, raw = false) {
       return;
     }
     openModal(`HTML編集: ${name}`, `
-      <div class="field"><label for="editHtmlArea">index.html</label><textarea class="textarea" id="editHtmlArea" style="min-height:240px"></textarea></div>
+      <div class="field"><label for="editHtmlArea">トップページの HTML</label><textarea class="textarea" id="editHtmlArea" style="min-height:240px"></textarea></div>
       <p id="htmlFeedback" role="status"></p>
       <div class="modal-actions">
         <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
@@ -1752,6 +1761,7 @@ function openReconfigureModal(name) {
       <input class="input" id="reconfPort" type="number" min="0" max="65535" value="${Number(app.port || 0)}" />
       <div class="port-warn hidden" id="reconfPortWarn"></div>
     </div>` : ""}
+    ${adguardDnsField(app)}
     ${envHtml}
     ${app.template_id === "tailscale" ? exitNodeField(app.tailscale_exit_node) : ""}
     <div class="modal-actions">
@@ -1770,12 +1780,13 @@ async function submitReconfigure(name) {
   document.querySelectorAll("[data-reconf-env]").forEach(inp => { env[inp.dataset.reconfEnv] = inp.value.trim(); });
   const exitNode = document.getElementById("tailscaleExitNode");
   const wasExitNode = Boolean(STATE.apps.find(app => app.name === name)?.tailscale_exit_node);
+  const dns_port = document.getElementById("adguardDnsPort")?.value;
   const tailscale_exit_node = exitNode && exitNode.checked !== wasExitNode ? exitNode.checked : undefined;
   try {
     closeModal();
     await apiFetch(`/api/apps/${encodeURIComponent(name)}/reconfigure`, {
       method: "POST",
-      body: JSON.stringify({ display_name, port, env, tailscale_exit_node }),
+      body: JSON.stringify({ display_name, port, env, tailscale_exit_node, dns_port }),
     });
     showToast(`${name} の設定を更新しました`, "success");
     await refreshAll(false);

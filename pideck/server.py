@@ -12,6 +12,7 @@ import shutil
 import socket
 import sys
 import tempfile
+from contextlib import ExitStack
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
@@ -25,6 +26,7 @@ from catalog import get_app_template, get_catalog
 from metrics import collect_system_metrics
 from preinstall import install_initial_app, read_setup_results
 from readiness import DEFAULT_APPS, PROJECT_URL, report as readiness_report, verify_files
+from registry_lock import RegistryInUse, registry_writer
 from runtime import ContainerRuntime
 from site_page import PageChanged, page_fields, render_page, revision
 from verify_integrity import run_security_audit
@@ -37,6 +39,13 @@ MAX_ZIP_BYTES = 25 * 1024 * 1024  # 25 MB
 
 class PiDeckServer(ThreadingHTTPServer):
     allow_reuse_address = True
+    daemon_threads = False
+    registry_guard = None
+
+    def server_close(self):
+        super().server_close()
+        if self.registry_guard is not None:
+            self.registry_guard.close()
 
     def __init__(self, server_address, handler_cls, runtime: ContainerRuntime, auth: AuthManager, bind_host: str, bind_port: int):
         super().__init__(server_address, handler_cls)
@@ -160,7 +169,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             self._send_json(
                 {
                     "ok": True,
-                    "version": "1.8.0",
+                    "version": "1.8.1",
                     "engine": self.server.runtime.engine,
                     "demo_mode": False,
                 }
@@ -439,6 +448,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                     display_name=body.get("display_name"),
                     static_html=body.get("static_html"),
                     tailscale_exit_node=body.get("tailscale_exit_node"),
+                    dns_port=body.get("dns_port"),
                 )
                 self._send_json({"ok": True, "app": installed}, status=201)
                 return
@@ -466,6 +476,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                     env=body.get("env"),
                     display_name=body.get("display_name"),
                     tailscale_exit_node=body.get("tailscale_exit_node"),
+                    dns_port=body.get("dns_port"),
                 )
                 self._send_json({"ok": True, "app": updated})
                 return
@@ -492,9 +503,12 @@ class PiDeckHandler(BaseHTTPRequestHandler):
 
 
 def create_server(host: str, port: int, data_dir: Path) -> PiDeckServer:
-    runtime = ContainerRuntime(data_dir=data_dir, reserved_ports=[port] if port > 0 else [])
-    auth = AuthManager(config_path=data_dir / "auth.json")
-    srv = PiDeckServer((host, port), PiDeckHandler, runtime=runtime, auth=auth, bind_host=host, bind_port=port)
+    with ExitStack() as guard:
+        guard.enter_context(registry_writer(data_dir))
+        runtime = ContainerRuntime(data_dir=data_dir, reserved_ports=[port] if port > 0 else [])
+        auth = AuthManager(config_path=data_dir / "auth.json")
+        srv = PiDeckServer((host, port), PiDeckHandler, runtime=runtime, auth=auth, bind_host=host, bind_port=port)
+        srv.registry_guard = guard.pop_all()
     # Record actual ephemeral port if port=0 was passed
     actual_port = srv.server_address[1]
     srv.bind_port = actual_port
@@ -528,12 +542,15 @@ def main(default_host: str = "0.0.0.0") -> None:
 
     if args.managed and not verify_files():
         raise SystemExit(1)
-    srv = create_server(args.host, args.port, Path(args.data_dir))
+    try:
+        srv = create_server(args.host, args.port, Path(args.data_dir))
+    except RegistryInUse as exc:
+        parser.exit(1, f"{exc}\n")
     if srv.runtime.engine == "unavailable":
         print(f"[PiDeck] Docker / Podman を確認してください。導入手順 {PROJECT_URL}", flush=True)
     mode = srv.runtime.engine.upper()
     print("==========================================")
-    print(f"  PiDeck Server Manager v1.8  [{mode}]")
+    print(f"  PiDeck Server Manager v1.8.1  [{mode}]")
     print(f"  URL: http://127.0.0.1:{srv.bind_port}")
     print(f"  Data: {Path(args.data_dir).resolve()}")
     print("==========================================")

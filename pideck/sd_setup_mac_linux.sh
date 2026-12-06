@@ -29,6 +29,7 @@ if [[ ! -f "${APP_SRC}/check-release.sh" ]]; then
   exit 1
 fi
 bash "${APP_SRC}/check-release.sh"
+python3 "${APP_SRC}/readiness.py" --check-copy-space "${TARGET}"
 echo "  -> OK"
 
 echo "[2/3] PiDeck 本体を ${TARGET}/pideck へコピー中..."

@@ -4,7 +4,7 @@ Raspberry Pi OS を主な対象にした自宅サーバー管理画面です。�
 
 ## Raspberry Pi に常設してスマホや別の PC から管理する
 
-Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オフライン版 `pideck-rpi-offline.zip` には Docker・Avahi の依存パッケージと、ARM64 の Nginx・Tailscale・Uptime Kuma が入っています。Trixie 以外や標準版 `pideck-rpi-server.zip` を使う場合は、セットアップが不足分をオンラインで取得します。Tailscale のアカウントへの接続や、アプリストアから追加するイメージの取得にはネット接続が必要です。[オフライン版 ZIP（721 MiB）](https://github.com/Naya-Kami/Pi-Deck/releases/download/v1.8.0/pideck-rpi-offline.zip) · [標準版 ZIP](https://github.com/Naya-Kami/Pi-Deck/releases/download/v1.8.0/pideck-rpi-server.zip)
+Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オフライン版 `pideck-rpi-offline.zip` には Docker・Avahi の依存パッケージと、ARM64 の Nginx・Tailscale・Uptime Kuma が入っています。Trixie 以外や標準版 `pideck-rpi-server.zip` を使う場合は、セットアップが不足分をオンラインで取得します。Tailscale のアカウントへの接続や、アプリストアから追加するイメージの取得にはネット接続が必要です。[オフライン版 ZIP](https://github.com/Naya-Kami/Pi-Deck/releases/latest/download/pideck-rpi-offline.zip) · [標準版 ZIP](https://github.com/Naya-Kami/Pi-Deck/raw/refs/heads/main/pideck-rpi-server.zip)
 
 1. Raspberry Pi Imager で Raspberry Pi OS を書き込み、離れた PC から作業する場合は「リモートアクセス」で SSH を有効にします。Imager で設定したユーザー名とホスト名を使います。[Raspberry Pi Imager](https://www.raspberrypi.com/documentation/computers/imager.html)
 2. PC から ZIP を Pi に送って SSH で接続します。`USER` と `HOST` は自分の設定に置き換えてください。`HOST.local` が見つからない場合は Pi の LAN IP を使います。
@@ -29,7 +29,9 @@ Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オ�
 
 5. 同じ LAN 内のスマホや PC のブラウザで `http://HOST.local:8090` を開き、設定したパスワードでログインします。ホーム上部の「コピー」か、設定の「自宅URLコピー」で `http://192.168.1.45:8090` のように、Pi の現在の LAN IP とポートを含む URL をコピーできます。
 
-SD カードを使って本体へファイルを渡す場合は、ZIP 内の **`pideck/` フォルダ**を `bootfs` にコピーします。Imager が作ったファイルはそのまま使い、Pi を起動してから SSH または Pi の端末で `sudo bash /boot/firmware/pideck/sd_card_boot/pideck-firstboot.sh` を実行します。そのあと手順4のコマンドでパスワードを設定します。
+**オフライン版を SD カードで渡す場合**は、Linux PC でカードの `rootfs` を開き、`var/tmp/` に ZIP をコピーします。Pi の起動後、手順3の展開元に `/var/tmp/pideck-rpi-offline.zip` を指定してください。Windows や macOS では、USB メモリで ZIP を Pi のホームフォルダーに渡すか、手順2の `scp` を使えます。オフライン版の展開には標準の 512 MiB の `bootfs` を超える容量が必要です。
+
+**標準版を SD カードで渡す場合**は、空き容量を確認して ZIP 内の `pideck/` フォルダを `bootfs` にコピーします。Imager が作ったファイルはそのまま使い、Pi を起動してから SSH または Pi の端末で `sudo bash /boot/firmware/pideck/sd_card_boot/pideck-firstboot.sh` を実行します。そのあと手順4のコマンドでパスワードを設定します。
 
 ## Linux デスクトップで PiDeck を開く
 
@@ -76,6 +78,8 @@ python3 pideck-rpi-server.zip
 
 ### 起動で迷ったとき
 
+同じデータフォルダーは、同時に1つの PiDeck で使用できます。「データフォルダーを使用中」と表示された場合は起動済みの管理画面を開いてください。
+
 | こんなとき | 次にすること |
 | --- | --- |
 | `.deb` を開くと中のファイルが表示される | ファイルを右クリックし、「別のアプリで開く」から「ソフトウェアのインストール」や「アプリセンター」を選びます。見つからない場合は保存先のフォルダーで「端末で開く」を選び、`sudo apt install ./pideck-desktop.deb` を実行します。完了したらアプリ一覧から「PiDeck」を開きます。 |
@@ -118,7 +122,7 @@ Wi-Fi が切れたときは画面に「再接続」が表示され、PiDeck は�
 3. 新しい SD カードへ移行する場合は、初期アプリの導入を省いて `sudo bash ~/pideck-setup/install-pideck.sh --restore` でセットアップします。PiDeck のパスワードを設定し、管理画面へログインしてください。移行先で Tailscale を起動する前に、旧 Pi の Tailscale を停止します。
 4. 「設定」→「復元する」でバックアップを選びます。同名のアプリや保存データがある場合は、そのアプリをスキップして理由を表示します。
 
-「設定だけ保存」で作った従来の JSON も「復元する」から読み込めます。サイトやコンテナの保存データの移行には `pideck-data.tar.gz` を使います。
+「設定だけ保存」の JSON から復元すると、保存時に停止中だったアプリは停止したまま登録されます。起動状態の記録がない旧形式の JSON は従来どおりアプリを起動します。サイトやコンテナの保存データの移行には `pideck-data.tar.gz` を使います。
 
 ## Tailscale Exit Node
 

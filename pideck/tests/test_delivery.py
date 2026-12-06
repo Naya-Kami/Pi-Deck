@@ -15,15 +15,65 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from backup import restore_backup, write_backup
+from auth import AuthManager
 from preinstall import install_initial_app, read_setup_results
 from readiness import OFFLINE_URL, STANDARD_URL, check_files
+from registry_lock import RegistryInUse
+from server import create_server
 from runtime import ContainerRuntime
 
 
-from engine_fixture import isolated_engine
+from engine_fixture import command, isolated_engine
 
 
 class DeliveryTest(unittest.TestCase):
+    @isolated_engine()
+    def test_server_owns_registry_until_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with create_server("127.0.0.1", 0, directory) as first:
+                first.runtime.install_app("nginx", "kept", None)
+                with self.assertRaises(RegistryInUse):
+                    create_server("127.0.0.1", 0, directory)
+            with create_server("127.0.0.1", 0, directory) as reopened:
+                self.assertEqual(["kept"], [app["name"] for app in reopened.runtime.list_apps()])
+
+    @isolated_engine()
+    def test_failed_site_reinstall_keeps_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = ContainerRuntime(Path(tmp))
+            runtime.install_app("nginx", "site-kept", None, static_html="original")
+            runtime.control_app("site-kept", "remove")
+            for failed in ("create", "start"):
+                def fail(rt, args, timeout=120):
+                    if args[0] == failed:
+                        return subprocess.CompletedProcess(args, 1, stdout="", stderr="simulated failure")
+                    return command(rt, args, timeout)
+                with patch.object(ContainerRuntime, "_run_cmd", fail), self.assertRaises(RuntimeError):
+                    runtime.install_app("nginx", "site-kept", None, static_html="replacement")
+                self.assertEqual("original", (runtime.apps_dir / "site-kept/html/index.html").read_text())
+                self.assertEqual([], runtime.list_apps())
+
+    @isolated_engine()
+    def test_settings_restore_uses_live_status_and_supports_older_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = ContainerRuntime(Path(tmp) / "source")
+            source.install_app("nginx", "web", None)
+            with patch.object(source, "_live_container_status", return_value="exited"):
+                settings = source.export_backup()
+            self.assertEqual("exited", settings["apps"][0]["status"])
+            for status, expected in (("exited", "stopped"), ("stopped", "stopped"),
+                                     ("running", "running"), (None, "running")):
+                app = settings["apps"][0].copy()
+                if status is None:
+                    del app["status"]
+                else:
+                    app["status"] = status
+                target = ContainerRuntime(Path(tmp) / str(status))
+                result = target.import_backup(dict(settings, apps=[app]))
+                self.assertEqual(["web"], result["imported"])
+                self.assertEqual(expected, target.list_apps()[0]["status"])
+
     def test_bundle_manifest_reports_a_missing_file(self):
         release = Path(__file__).resolve().parents[1]
         checks, bundles = check_files(release)
@@ -70,6 +120,38 @@ class DeliveryTest(unittest.TestCase):
             with patch.object(runtime, "install_app"):
                 self.assertTrue(install_initial_app(runtime, "nginx", retry=True))
             self.assertEqual("installed", read_setup_results(runtime.data_dir)["nginx"]["status"])
+
+    @isolated_engine()
+    def test_adguard_dns_port_survives_reconfiguration_and_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = ContainerRuntime(Path(tmp) / "old")
+            with patch.object(source, "_is_host_port_busy", side_effect=lambda p, proto: (p, proto) == (5353, "udp")):
+                app = source.install_app("adguard-home", "dns", None)
+                self.assertEqual([1053, 1053], [p["host"] for p in app["extra_ports"]])
+                with self.assertRaisesRegex(ValueError, "5353"):
+                    source.reconfigure_app("dns", dns_port=5353)
+            updated = source.reconfigure_app("dns", dns_port=2053)
+            self.assertEqual({(2053, "tcp"), (2053, "udp")},
+                             {(p["host"], p["proto"]) for p in updated["extra_ports"]})
+            self.assertEqual([1053, 1053], [p["host"] for p in app["extra_ports"]])
+            target = ContainerRuntime(Path(tmp) / "new")
+            settings = source.export_backup()
+            self.assertEqual(["dns"], target.import_backup(settings)["imported"])
+            self.assertEqual(updated["extra_ports"], target.list_apps()[0]["extra_ports"])
+            package = io.BytesIO()
+            write_backup(source, package)
+            package.seek(0)
+            target = ContainerRuntime(Path(tmp) / "restored")
+            self.assertEqual(["dns"], restore_backup(target, package)["imported"])
+            self.assertEqual(updated["extra_ports"], target.list_apps()[0]["extra_ports"])
+
+    def test_password_setup_with_no_initial_apps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(__file__).resolve().parents[1] / "preinstall.py"
+            subprocess.run([sys.executable, str(script), "--data-dir", tmp, "--apps", "",
+                            "--initial-password", "first-login"], check=True, capture_output=True)
+            self.assertTrue(AuthManager(Path(tmp) / "auth.json").verify_password("first-login"))
+            self.assertEqual({}, read_setup_results(Path(tmp)))
 
     @isolated_engine()
     def test_full_backup_restores_site_volume_and_stopped_state(self):

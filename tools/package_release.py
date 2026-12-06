@@ -60,8 +60,8 @@ def package(assets: Path, output: Path, profile: str) -> None:
         repository = assets / "apt"
         sources = sorted(repository.glob("*.deb"))
         if not sources or not all(any(file.name.startswith(package + "_") for file in sources)
-                                   for package in ("docker.io", "avahi-daemon")):
-            raise ValueError("Docker and Avahi packages are required for the offline edition")
+                                   for package in ("docker.io", "docker-cli", "avahi-daemon")):
+            raise ValueError("docker.io, docker-cli and avahi-daemon are required for the offline edition")
         for path in [repository / "Packages.gz", *sources]:
             name = f"offline/apt/{path.name}"
             packages[name] = checksum(path)

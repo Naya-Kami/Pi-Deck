@@ -83,7 +83,14 @@ if [[ "${OS_ID}" == "fedora" || "${OS_ID}" == "rocky" || "${OS_ID}" == "almalinu
   systemctl enable --now podman-restart.service 2>/dev/null || true
 elif [[ "${OS_ID}" == "debian" || "${OS_ID}" == "ubuntu" || "${OS_ID}" == "raspbian" ]]; then
   needed=()
-  command -v docker >/dev/null 2>&1 || needed+=(docker.io)
+  if ! command -v docker >/dev/null 2>&1; then
+    needed+=(docker.io)
+    if [[ "${VERSION_CODENAME:-}" == "trixie" ]]; then
+      needed+=(docker-cli)
+    fi
+  elif [[ "${VERSION_CODENAME:-}" == "trixie" ]] && ! command -v dockerd >/dev/null 2>&1; then
+    needed+=(docker.io)
+  fi
   command -v avahi-daemon >/dev/null 2>&1 || needed+=(avahi-daemon)
   if (( ${#needed[@]} )); then
     repo="${SRC_DIR}/offline/apt"
@@ -119,15 +126,15 @@ if [[ "$(realpath "${SRC_DIR}")" != "${INSTALL_DIR}" ]]; then
   cp -a "${SRC_DIR}/." "${INSTALL_DIR}/"
 fi
 
-if [[ -n "${PREINSTALL_APPS}" ]]; then
-  echo "[PiDeck] 初期アプリ (${PREINSTALL_APPS}) を自動セットアップ中..."
+if [[ -n "${PREINSTALL_APPS}" || -n "${PIDECK_PASS_VAL}" ]]; then
+  echo "[PiDeck] 初回設定を適用中..."
   python3 "${INSTALL_DIR}/preinstall.py" \
     --data-dir "${DATA_DIR}" \
     --apps "${PREINSTALL_APPS}" \
     --port "${PORT}" \
     --ts-hostname "${TS_HOSTNAME_VAL}" \
     --ts-authkey "${TS_AUTHKEY_VAL}" \
-    --initial-password "${PIDECK_PASS_VAL}" || true
+    --initial-password "${PIDECK_PASS_VAL}"
 fi
 
 cat <<SVC > /etc/systemd/system/pideck.service

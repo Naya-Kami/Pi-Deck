@@ -173,7 +173,20 @@ def verify_files(root: Path = ROOT, *, verbose: bool = False) -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser(description="PiDeck 配布ファイルの確認")
     parser.add_argument("--files", action="store_true", help="配布ファイルを確認")
-    parser.parse_args()
+    parser.add_argument("--check-copy-space", type=Path, metavar="VOLUME", help="SD カードへのコピーに必要な空き容量を確認")
+    args = parser.parse_args()
+    if args.check_copy_space:
+        target = args.check_copy_space / "pideck"
+        needed = 0
+        for source in ROOT.rglob("*"):
+            if source.is_file():
+                dest = target / source.relative_to(ROOT)
+                previous = dest.stat().st_size if dest.is_file() else 0
+                needed += max(0, source.stat().st_size - previous)
+        if needed > shutil.disk_usage(args.check_copy_space).free:
+            sys.exit("SD カードの空き容量が不足しています。ZIP を USB メモリか scp で Pi に渡してください。")
+        if not args.files:
+            return
     if not verify_files(verbose=True):
         sys.exit(1)
 

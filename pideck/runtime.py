@@ -87,6 +87,36 @@ def validate_port(port: Any) -> int:
     return p
 
 
+def _with_dns_port(template_id: Optional[str], extra_ports: List[Dict[str, Any]],
+                   dns_port: Optional[int]) -> List[Dict[str, Any]]:
+    if dns_port is None:
+        return extra_ports
+    if template_id != "adguard-home":
+        raise ValueError("DNS ポートは AdGuard Home の設定です。")
+    port = validate_port(dns_port)
+    if not port:
+        raise ValueError("DNS ポートは 1〜65535 の範囲で指定してください。")
+    return [dict(binding, host=port) if binding["container"] == 53 else binding for binding in extra_ports]
+
+
+def _site_index(web_dir: Path) -> Path:
+    html = web_dir / "index.html"
+    htm = web_dir / "index.htm"
+    return htm if not html.is_file() and htm.is_file() else html
+
+
+def _write_site_index(index_file: Path, content: str) -> None:
+    stream = tempfile.NamedTemporaryFile(dir=index_file.parent, mode="w", encoding="utf-8", delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(content)
+        tmp.chmod(0o644)
+        tmp.replace(index_file)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _make_web_directory_readable(path: Path) -> None:
     # A web worker in the container may have a different UID.
     mode = stat.S_IMODE(path.stat().st_mode)
@@ -359,9 +389,12 @@ class ContainerRuntime:
         static_html: Optional[str] = None,
         *,
         tailscale_exit_node: Optional[bool] = None,
+        dns_port: Optional[int] = None,
         start: bool = True,
     ) -> Dict[str, Any]:
         with self._lock:
+            if static_html is not None and not isinstance(static_html, str):
+                raise ValueError("HTML を文字列で指定してください。")
             tpl = get_app_template(template_id) if template_id else None
             if tpl:
                 app_name = sanitize_name(name or tpl["id"])
@@ -410,6 +443,7 @@ class ContainerRuntime:
                 raise ValueError(f"「{app_name}」はすでにインストールされています。別の名前を指定してください。")
 
             # Validate primary port AND all extra_ports against used & reserved ports
+            extra_ports = _with_dns_port(template_id, extra_ports, dns_port)
             self._validate_ports_available(host_port, extra_ports)
 
             app_dir = self.apps_dir / app_name
@@ -417,6 +451,7 @@ class ContainerRuntime:
             for v in volumes:
                 (app_dir / v["host"]).mkdir(parents=True, exist_ok=True)
 
+            initial_html = static_html
             if static_html is not None or app_name.startswith("site-") or editable_web_sub:
                 web_sub = editable_web_sub or "html"
                 editable_web_sub = web_sub
@@ -424,12 +459,8 @@ class ContainerRuntime:
                 web_dir.mkdir(parents=True, exist_ok=True)
                 _make_web_directory_readable(web_dir)
                 index_file = web_dir / "index.html"
-                if static_html is not None:
-                    index_file.write_text(static_html, encoding="utf-8")
-                    index_file.chmod(0o644)
-                elif not index_file.exists() and not (web_dir / "index.htm").exists():
-                    index_file.write_text(legacy_starter(escape(str(app_display))), encoding="utf-8")
-                    index_file.chmod(0o644)
+                if static_html is None and not index_file.exists() and not (web_dir / "index.htm").exists():
+                    initial_html = legacy_starter(escape(str(app_display)))
 
             record = {
                 "name": app_name,
@@ -475,14 +506,22 @@ class ContainerRuntime:
                         raise RuntimeError(f"コンテナの起動に失敗しました: {proc.stderr.strip()}")
                 self._state["apps"][app_name] = record
                 self._save_state()
-            except (OSError, RuntimeError):
+                # Publish only after the container and its registration succeeded.
+                if initial_html is not None:
+                    try:
+                        _write_site_index(index_file, initial_html)
+                    except (OSError, ValueError):
+                        del self._state["apps"][app_name]
+                        self._save_state()
+                        raise
+            except (OSError, ValueError, RuntimeError):
                 self._state["apps"].pop(app_name, None)
                 if container_id:
                     self._run_cmd(["rm", "-f", container_id], timeout=30)
                 raise
             return self._public_record(record)
 
-    def _replace_container(self, updated: Dict[str, Any]) -> None:
+    def _replace_container(self, updated: Dict[str, Any]) -> str:
         name = f"pideck-{updated['name']}"
         suffix = uuid.uuid4().hex[:12]
         candidate = f"{name}-new-{suffix}"
@@ -494,8 +533,11 @@ class ContainerRuntime:
                 raise RuntimeError(f"コンテナの再構成に失敗しました: {result.stderr.strip()}")
             return result.stdout.strip()
 
-        old = self._run_cmd(["inspect", "-f", "{{.State.Running}}", name], timeout=5)
-        was_running = old.returncode == 0 and old.stdout.strip().lower() == "true"
+        status = self._live_container_status(updated["name"])
+        if status not in ("running", "exited", "stopped", "created", "configured", "dead", "missing"):
+            raise RuntimeError(f"{name} の状態 ({status}) を確認してから再実行してください。")
+        was_running = status == "running"
+        should_start = was_running or (status == "missing" and updated.get("status") == "running")
         # Create first so an invalid replacement does not interrupt service.
         try:
             container_id = checked(self._build_run_args(updated, create_as=candidate), timeout=180)
@@ -506,11 +548,12 @@ class ContainerRuntime:
         try:
             if was_running:
                 checked(["stop", name], timeout=60)
-            if old.returncode == 0:
+            if status != "missing":
                 checked(["rename", name, previous])
                 backed_up = True
             checked(["rename", container_id, name])
-            checked(["start", container_id], timeout=180)
+            if should_start:
+                checked(["start", container_id], timeout=180)
         except (OSError, RuntimeError):
             checked(["rm", "-f", container_id])
             if backed_up:
@@ -522,9 +565,10 @@ class ContainerRuntime:
             try:
                 checked(["rm", previous])
             except (OSError, RuntimeError) as exc:
-                # The replacement is already serving. Persist its settings even
+                # The replacement is in place. Persist its settings even
                 # if the engine could not clean up the stopped old container.
                 logging.warning("旧コンテナ %s の後片付けに失敗しました: %s", previous, exc)
+        return "running" if should_start else "stopped"
 
     def reconfigure_app(
         self,
@@ -534,6 +578,7 @@ class ContainerRuntime:
         display_name: Optional[str] = None,
         *,
         tailscale_exit_node: Optional[bool] = None,
+        dns_port: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Update port/env/display_name on an installed app and recreate its container."""
         with self._lock:
@@ -556,20 +601,20 @@ class ContainerRuntime:
             updated = dict(rec)
             updated["port"] = new_port
             updated["env"] = new_env
+            old_ports = rec.get("extra_ports", [])
+            updated["extra_ports"] = _with_dns_port(rec.get("template_id"), old_ports, dns_port)
             if display_name:
                 updated["display_name"] = str(display_name).strip()
 
-            if new_port == rec["port"] and new_env == rec.get("env", {}):
+            if new_port == rec["port"] and new_env == rec.get("env", {}) and updated["extra_ports"] == old_ports:
                 updated["status"] = self._live_container_status(clean)
                 self._state["apps"][clean] = updated
                 self._save_state()
                 return self._public_record(updated)
 
-            self._validate_ports_available(new_port, rec.get("extra_ports", []), exclude_app=clean)
-            self._replace_container(updated)
-
-            updated["status"] = "running"
-            updated.setdefault("logs", []).append(f"[{clean}] Reconfigured (port={new_port}) and restarted")
+            self._validate_ports_available(new_port, updated["extra_ports"], exclude_app=clean)
+            updated["status"] = self._replace_container(updated)
+            updated.setdefault("logs", []).append(f"[{clean}] Reconfigured (port={new_port}, {updated['status']})")
             self._state["apps"][clean] = updated
             self._save_state()
             return self._public_record(updated)
@@ -589,8 +634,7 @@ class ContainerRuntime:
                 pull = self._run_cmd(["pull", rec["image"]], timeout=180)
                 if pull.returncode != 0:
                     raise RuntimeError(f"イメージの更新に失敗しました: {(pull.stderr or pull.stdout).strip()}")
-                self._replace_container(rec)
-                rec["status"] = "running"
+                rec["status"] = self._replace_container(rec)
                 rec.setdefault("logs", []).append(f"[{clean}] Pulled latest {rec['image']} and recreated container")
                 self._save_state()
                 return self._public_record(rec)
@@ -725,9 +769,10 @@ class ContainerRuntime:
                 # Only the public files leave this private staging directory.
                 for entry in incoming.rglob("*"):
                     entry.chmod(0o755 if entry.is_dir() else 0o644)
-                has_index = (incoming / "index.html").is_file() or (incoming / "index.htm").is_file()
+                if not _site_index(incoming).is_file():
+                    raise ValueError("ZIP の公開ルートに index.html または index.htm が必要です。")
                 ContainerRuntime._publish_site(incoming, target_dir)
-            return {"files_extracted": len(members), "has_index": has_index, "unwrapped_dir": strip_prefix}
+            return {"files_extracted": len(members), "has_index": True, "unwrapped_dir": strip_prefix}
 
     def deploy_site_zip(
         self,
@@ -833,9 +878,7 @@ class ContainerRuntime:
             rec = self._state["apps"].get(clean)
             if not rec or not rec.get("editable_web_sub"):
                 raise KeyError(f"「{clean}」は編集可能なWebサイトではありません。")
-            index_file = Path(rec["data_path"]) / rec["editable_web_sub"] / "index.html"
-            if not index_file.exists():
-                index_file = index_file.with_name("index.htm")
+            index_file = _site_index(Path(rec["data_path"]) / rec["editable_web_sub"])
             if not index_file.exists():
                 return ""
             return index_file.read_text(encoding="utf-8")
@@ -858,14 +901,11 @@ class ContainerRuntime:
             web_dir = Path(rec["data_path"]) / rec["editable_web_sub"]
             web_dir.mkdir(parents=True, exist_ok=True)
             _make_web_directory_readable(web_dir)
-            index_file = web_dir / "index.html"
-            tmp = index_file.with_suffix(".html.tmp")
-            tmp.write_text(html_content, encoding="utf-8")
-            tmp.chmod(0o644)
-            os.replace(tmp, index_file)
+            index_file = _site_index(web_dir)
+            _write_site_index(index_file, html_content)
             if update_name:
                 rec["display_name"] = page_title
-            rec.setdefault("logs", []).append(f"[{clean}] Updated index.html ({len(html_content)} chars)")
+            rec.setdefault("logs", []).append(f"[{clean}] Updated {index_file.name} ({len(html_content)} chars)")
             self._save_state()
 
     def get_logs(self, app_name: str, tail: int = 80) -> List[str]:
@@ -908,7 +948,7 @@ class ContainerRuntime:
             return {
                 "format": "pideck-backup-v1",
                 "exported_at": int(time.time()),
-                "apps": [self._public_record(a) for a in self._state.get("apps", {}).values()],
+                "apps": self.list_apps(),
             }
 
     def install_from_backup(self, item: Dict[str, Any], *, full: bool = False) -> Dict[str, Any]:
@@ -920,6 +960,11 @@ class ContainerRuntime:
             for k, v in (item.get("env") or {}).items()
             if full or str(v) != "••••••••"
         }
+        dns_port = None
+        if tpl_id == "adguard-home":
+            # Older full backups omitted extra_ports when AdGuard always used 5353.
+            dns_port = next((binding["host"] for binding in item.get("extra_ports", [])
+                             if binding.get("container") == 53), 5353 if full else None)
         return self.install_app(
             template_id=tpl_id,
             name=item["name"],
@@ -929,7 +974,8 @@ class ContainerRuntime:
             env=env,
             category=item.get("category", "custom"),
             display_name=item.get("display_name"),
-            start=not full or item.get("start", True),
+            dns_port=dns_port,
+            start=item["start"] if full else item.get("status", "running") == "running",
         )
 
     def import_backup(self, payload: Dict[str, Any]) -> Dict[str, Any]:

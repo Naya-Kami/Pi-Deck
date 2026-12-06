@@ -6,6 +6,7 @@ import json
 import os
 import posixpath
 import shutil
+import subprocess
 import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -35,6 +36,66 @@ def _safe_member(member: tarfile.TarInfo) -> tarfile.TarInfo:
     return member
 
 
+def _readable_tree(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+
+    def raise_error(exc):
+        raise exc
+
+    try:
+        for parent, _, files in os.walk(path, onerror=raise_error):
+            for name in files:
+                entry = Path(parent) / name
+                if not entry.is_symlink() and not os.access(entry, os.R_OK):
+                    return False
+    except PermissionError:
+        return False
+    return True
+
+
+def _copy_volume(runtime: ContainerRuntime, name: str, mount: str, prefix: str, archive: tarfile.TarFile) -> None:
+    # Read only the registered bind mount from the stopped container. Keep the
+    # original ownership and modes in the archive without changing host files.
+    command = [runtime.engine, "cp", f"pideck-{name}:{mount.rstrip('/')}/.", "-"]
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors) as proc:
+        try:
+            with proc.stdout, tarfile.open(fileobj=proc.stdout, mode="r|") as contents:
+                for member in contents:
+                    path = PurePosixPath(member.name)
+                    if path.is_absolute() or ".." in path.parts:
+                        raise ValueError("コンテナの保存データに不正なパスがあります。")
+                    data = contents.extractfile(member) if member.isfile() else None
+                    member.name = str(PurePosixPath(prefix) / path)
+                    if member.islnk():
+                        member.linkname = str(PurePosixPath(prefix) / member.linkname)
+                    member.pax_headers.pop("path", None)
+                    member.pax_headers.pop("linkpath", None)
+                    archive.addfile(_safe_member(member), data)
+                # The engine may still be writing tar padding after the end marker.
+                while proc.stdout.read(1024 * 1024):
+                    pass
+        except BaseException:
+            proc.kill()
+            raise
+        if proc.wait():
+            errors.seek(0)
+            raise RuntimeError(f"{name} の保存データを取得できません: {errors.read(4096).decode(errors='replace')}")
+
+
+def _archive_app(runtime: ContainerRuntime, folder: Path, archive: tarfile.TarFile) -> None:
+    name = folder.name
+    prefix = f"apps/{name}"
+    mounts = {volume["host"]: volume["container"] for volume in runtime._state["apps"][name].get("volumes", [])}
+    archive.add(folder, arcname=prefix, recursive=False, filter=_safe_member)
+    for child in sorted(folder.iterdir()):
+        target = f"{prefix}/{child.name}"
+        if child.name in mounts and not _readable_tree(child):
+            _copy_volume(runtime, name, mounts[child.name], target, archive)
+        else:
+            archive.add(child, arcname=target, filter=_safe_member)
+
+
 def write_backup(runtime: ContainerRuntime, target: BinaryIO) -> None:
     with runtime._lock, tarfile.open(fileobj=target, mode="w:gz", compresslevel=3) as archive:
         apps = []
@@ -46,6 +107,8 @@ def write_backup(runtime: ContainerRuntime, target: BinaryIO) -> None:
             settings = {field: app.get(field) for field in ("name", "template_id", "image", "port", "container_port",
                                                              "category", "display_name", "env")}
             settings["start"] = status == "running"
+            if app.get("template_id") == "adguard-home":
+                settings["extra_ports"] = app["extra_ports"]
             apps.append(settings)
         data = json.dumps({"format": FORMAT, "apps": apps}, ensure_ascii=False).encode()
         if len(data) > MAX_MANIFEST:
@@ -63,7 +126,7 @@ def write_backup(runtime: ContainerRuntime, target: BinaryIO) -> None:
             if should_resume:
                 _container_action(runtime, "stop", name)
             try:
-                archive.add(folder, arcname=f"apps/{name}", filter=_safe_member)
+                _archive_app(runtime, folder, archive)
             finally:
                 if should_resume:
                     _container_action(runtime, "start", name)
