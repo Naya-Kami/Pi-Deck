@@ -44,14 +44,27 @@ if not exist "%APP_SRC%readiness.py" (
 )
 where python >nul 2>&1
 if %errorlevel%==0 (
-  python "%APP_SRC%readiness.py" --files
+  python "%APP_SRC%readiness.py" --files --check-copy-space "%TARGET%."
   if errorlevel 1 (
-    echo [エラー] 配布ファイルを確認できません。配布 ZIP の再取得先 https://github.com/Naya-Kami/Pi-Deck
+    echo [エラー] 上に表示されたファイルまたは空き容量を確認してください。
     pause
     exit /b 1
   )
 ) else (
-  echo Python が見つかりません。Pi でインストールを始めるときに確認します。
+  echo Python が見つかりません。配布ファイルの整合性は Pi の起動後に確認します。
+  powershell -NoProfile -Command ^
+    "$ErrorActionPreference='Stop'; $required=0L;" ^
+    "foreach ($file in (Get-ChildItem -LiteralPath $env:APP_SRC -File -Recurse -Force)) {" ^
+    "  $relative=$file.FullName.Substring($env:APP_SRC.Length);" ^
+    "  $dest=Join-Path ($env:TARGET+'pideck') $relative;" ^
+    "  $old=Get-Item -LiteralPath $dest -ErrorAction SilentlyContinue;" ^
+    "  $required += [Math]::Max(0L,$file.Length-$old.Length)" ^
+    "}; if ($required -gt ([IO.DriveInfo]::new($env:TARGET)).AvailableFreeSpace) { exit 1 }"
+  if errorlevel 1 (
+    echo [エラー] 空き容量を確認してください。ZIP を USB メモリか scp で Pi に渡せます。
+    pause
+    exit /b 1
+  )
 )
 
 echo [2/3] PiDeck 本体を %TARGET%pideck へコピー中...

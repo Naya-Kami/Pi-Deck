@@ -62,8 +62,14 @@ class PublishedSiteTest(unittest.TestCase):
                 return info.get("Id") or info["ID"]
 
             try:
-                runtime.deploy_site_zip(name, archive({"index.html": b"before", "old.txt": b"old"}), port)
+                runtime.deploy_site_zip(name, archive({"index.htm": b"before", "old.txt": b"old"}), port)
                 self.assertEqual(read_page(url), b"before")
+                runtime.save_site_html(name, "edited original")
+                with self.assertRaisesRegex(ValueError, "index.html"):
+                    runtime.update_site_zip(name, archive({"site.css": b"body {}"}))
+                self.assertEqual(read_page(url + "/index.htm"), b"edited original")
+                self.assertEqual(read_page(url), b"edited original")
+                self.assertEqual(read_page(url + "/old.txt"), b"old")
                 original_id = container_id()
                 updated = archive({"index.html": b"after", "assets/site.css": b"body {}"})
                 runtime.update_site_zip(name, updated)
@@ -94,6 +100,17 @@ class PublishedSiteTest(unittest.TestCase):
                         with self.assertRaises(RuntimeError):
                             runtime.reconfigure_app(name, port=busy_port)
                     self.assertEqual(container_id(), before_failure)
+                self.assertEqual(read_page(url), b"edited")
+
+                runtime.control_app(name, "stop")
+                with socket.socket() as available:
+                    available.bind(("127.0.0.1", 0))
+                    new_port = available.getsockname()[1]
+                stopped = runtime.reconfigure_app(name, port=new_port)
+                self.assertEqual(stopped["status"], "stopped")
+                self.assertNotEqual(runtime._live_container_status(name), "running")
+                url = f"http://127.0.0.1:{new_port}"
+                runtime.control_app(name, "start")
                 self.assertEqual(read_page(url), b"edited")
 
                 # Export while Nginx is running, then restore to a separate

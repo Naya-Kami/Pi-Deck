@@ -29,7 +29,9 @@ Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オ�
 
 5. 同じ LAN 内のスマホや PC のブラウザで `http://HOST.local:8090` を開き、設定したパスワードでログインします。ホーム上部の「コピー」か、設定の「自宅URLコピー」で `http://192.168.1.45:8090` のように、Pi の現在の LAN IP とポートを含む URL をコピーできます。
 
-SD カードを使って本体へファイルを渡す場合は、ZIP 内の **`pideck/` フォルダ**を `bootfs` にコピーします。Imager が作ったファイルはそのまま使い、Pi を起動してから SSH または Pi の端末で `sudo bash /boot/firmware/pideck/sd_card_boot/pideck-firstboot.sh` を実行します。そのあと手順4のコマンドでパスワードを設定します。
+**オフライン版を SD カードで渡す場合**は、Linux PC でカードの `rootfs` を開き、`var/tmp/` に ZIP をコピーします。Pi の起動後、手順3の展開元に `/var/tmp/pideck-rpi-offline.zip` を指定してください。Windows や macOS では、USB メモリで ZIP を Pi のホームフォルダーに渡すか、手順2の `scp` を使えます。オフライン版の展開には標準の 512 MiB の `bootfs` を超える容量が必要です。
+
+**標準版を SD カードで渡す場合**は、空き容量を確認して ZIP 内の `pideck/` フォルダを `bootfs` にコピーします。Imager が作ったファイルはそのまま使い、Pi を起動してから SSH または Pi の端末で `sudo bash /boot/firmware/pideck/sd_card_boot/pideck-firstboot.sh` を実行します。そのあと手順4のコマンドでパスワードを設定します。
 
 ## Linux デスクトップで PiDeck を開く
 

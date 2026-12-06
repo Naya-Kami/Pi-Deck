@@ -15,6 +15,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from backup import restore_backup, write_backup
+from auth import AuthManager
 from preinstall import install_initial_app, read_setup_results
 from readiness import OFFLINE_URL, STANDARD_URL, check_files
 from runtime import ContainerRuntime
@@ -70,6 +71,38 @@ class DeliveryTest(unittest.TestCase):
             with patch.object(runtime, "install_app"):
                 self.assertTrue(install_initial_app(runtime, "nginx", retry=True))
             self.assertEqual("installed", read_setup_results(runtime.data_dir)["nginx"]["status"])
+
+    @isolated_engine()
+    def test_adguard_dns_port_survives_reconfiguration_and_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = ContainerRuntime(Path(tmp) / "old")
+            with patch.object(source, "_is_host_port_busy", side_effect=lambda p, proto: (p, proto) == (5353, "udp")):
+                app = source.install_app("adguard-home", "dns", None)
+                self.assertEqual([1053, 1053], [p["host"] for p in app["extra_ports"]])
+                with self.assertRaisesRegex(ValueError, "5353"):
+                    source.reconfigure_app("dns", dns_port=5353)
+            updated = source.reconfigure_app("dns", dns_port=2053)
+            self.assertEqual({(2053, "tcp"), (2053, "udp")},
+                             {(p["host"], p["proto"]) for p in updated["extra_ports"]})
+            self.assertEqual([1053, 1053], [p["host"] for p in app["extra_ports"]])
+            target = ContainerRuntime(Path(tmp) / "new")
+            settings = source.export_backup()
+            self.assertEqual(["dns"], target.import_backup(settings)["imported"])
+            self.assertEqual(updated["extra_ports"], target.list_apps()[0]["extra_ports"])
+            package = io.BytesIO()
+            write_backup(source, package)
+            package.seek(0)
+            target = ContainerRuntime(Path(tmp) / "restored")
+            self.assertEqual(["dns"], restore_backup(target, package)["imported"])
+            self.assertEqual(updated["extra_ports"], target.list_apps()[0]["extra_ports"])
+
+    def test_password_setup_with_no_initial_apps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(__file__).resolve().parents[1] / "preinstall.py"
+            subprocess.run([sys.executable, str(script), "--data-dir", tmp, "--apps", "",
+                            "--initial-password", "first-login"], check=True, capture_output=True)
+            self.assertTrue(AuthManager(Path(tmp) / "auth.json").verify_password("first-login"))
+            self.assertEqual({}, read_setup_results(Path(tmp)))
 
     @isolated_engine()
     def test_full_backup_restores_site_volume_and_stopped_state(self):

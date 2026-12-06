@@ -160,7 +160,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             self._send_json(
                 {
                     "ok": True,
-                    "version": "1.8.0",
+                    "version": "1.8.1",
                     "engine": self.server.runtime.engine,
                     "demo_mode": False,
                 }
@@ -439,6 +439,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                     display_name=body.get("display_name"),
                     static_html=body.get("static_html"),
                     tailscale_exit_node=body.get("tailscale_exit_node"),
+                    dns_port=body.get("dns_port"),
                 )
                 self._send_json({"ok": True, "app": installed}, status=201)
                 return
@@ -466,6 +467,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                     env=body.get("env"),
                     display_name=body.get("display_name"),
                     tailscale_exit_node=body.get("tailscale_exit_node"),
+                    dns_port=body.get("dns_port"),
                 )
                 self._send_json({"ok": True, "app": updated})
                 return
@@ -533,7 +535,7 @@ def main(default_host: str = "0.0.0.0") -> None:
         print(f"[PiDeck] Docker / Podman を確認してください。導入手順 {PROJECT_URL}", flush=True)
     mode = srv.runtime.engine.upper()
     print("==========================================")
-    print(f"  PiDeck Server Manager v1.8  [{mode}]")
+    print(f"  PiDeck Server Manager v1.8.1  [{mode}]")
     print(f"  URL: http://127.0.0.1:{srv.bind_port}")
     print(f"  Data: {Path(args.data_dir).resolve()}")
     print("==========================================")

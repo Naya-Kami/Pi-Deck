@@ -46,6 +46,8 @@ def write_backup(runtime: ContainerRuntime, target: BinaryIO) -> None:
             settings = {field: app.get(field) for field in ("name", "template_id", "image", "port", "container_port",
                                                              "category", "display_name", "env")}
             settings["start"] = status == "running"
+            if app.get("template_id") == "adguard-home":
+                settings["extra_ports"] = app["extra_ports"]
             apps.append(settings)
         data = json.dumps({"format": FORMAT, "apps": apps}, ensure_ascii=False).encode()
         if len(data) > MAX_MANIFEST:

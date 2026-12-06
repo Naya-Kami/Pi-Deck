@@ -175,8 +175,8 @@ APP_CATALOG: List[Dict[str, Any]] = [
         "default_port": 3000,
         "container_port": 3000,
         "extra_ports": [
-            {"host": 5353, "container": 53, "proto": "tcp"},
-            {"host": 5353, "container": 53, "proto": "udp"},
+            {"host": 1053, "container": 53, "proto": "tcp"},
+            {"host": 1053, "container": 53, "proto": "udp"},
         ],
         "protocol": "http",
         "icon": "shield-check",
@@ -189,7 +189,7 @@ APP_CATALOG: List[Dict[str, Any]] = [
         "cap_add": [],
         "network_mode": "bridge",
         "arm64_verified": True,
-        "notes": "初期セットアップ画面はポート3000で開きます。systemd-resolvedやRootless制限との衝突を避けるため既定DNSポートは5353です。",
+        "notes": "初期セットアップ画面はポート3000で開きます。DNS は TCP・UDP の1053番で公開します。標準の53番を使う場合は、本体で空いていることを確認して DNS ポートを変更してください。",
     },
     {
         "id": "uptime-kuma",

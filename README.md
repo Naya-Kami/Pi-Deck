@@ -4,7 +4,7 @@ Raspberry Pi OS を主な対象にした自宅サーバー管理画面です。�
 
 ## Raspberry Pi に常設してスマホや別の PC から管理する
 
-Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オフライン版 `pideck-rpi-offline.zip` には Docker・Avahi の依存パッケージと、ARM64 の Nginx・Tailscale・Uptime Kuma が入っています。Trixie 以外や標準版 `pideck-rpi-server.zip` を使う場合は、セットアップが不足分をオンラインで取得します。Tailscale のアカウントへの接続や、アプリストアから追加するイメージの取得にはネット接続が必要です。[オフライン版 ZIP（721 MiB）](https://github.com/Naya-Kami/Pi-Deck/releases/download/v1.8.0/pideck-rpi-offline.zip) · [標準版 ZIP](https://github.com/Naya-Kami/Pi-Deck/releases/download/v1.8.0/pideck-rpi-server.zip)
+Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オフライン版 `pideck-rpi-offline.zip` には Docker・Avahi の依存パッケージと、ARM64 の Nginx・Tailscale・Uptime Kuma が入っています。Trixie 以外や標準版 `pideck-rpi-server.zip` を使う場合は、セットアップが不足分をオンラインで取得します。Tailscale のアカウントへの接続や、アプリストアから追加するイメージの取得にはネット接続が必要です。[オフライン版 ZIP](https://github.com/Naya-Kami/Pi-Deck/releases/latest/download/pideck-rpi-offline.zip) · [標準版 ZIP](https://github.com/Naya-Kami/Pi-Deck/raw/refs/heads/main/pideck-rpi-server.zip)
 
 1. Raspberry Pi Imager で Raspberry Pi OS を書き込み、離れた PC から作業する場合は「リモートアクセス」で SSH を有効にします。Imager で設定したユーザー名とホスト名を使います。[Raspberry Pi Imager](https://www.raspberrypi.com/documentation/computers/imager.html)
 2. PC から ZIP を Pi に送って SSH で接続します。`USER` と `HOST` は自分の設定に置き換えてください。`HOST.local` が見つからない場合は Pi の LAN IP を使います。
@@ -29,7 +29,9 @@ Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オ�
 
 5. 同じ LAN 内のスマホや PC のブラウザで `http://HOST.local:8090` を開き、設定したパスワードでログインします。ホーム上部の「コピー」か、設定の「自宅URLコピー」で `http://192.168.1.45:8090` のように、Pi の現在の LAN IP とポートを含む URL をコピーできます。
 
-SD カードを使って本体へファイルを渡す場合は、ZIP 内の **`pideck/` フォルダ**を `bootfs` にコピーします。Imager が作ったファイルはそのまま使い、Pi を起動してから SSH または Pi の端末で `sudo bash /boot/firmware/pideck/sd_card_boot/pideck-firstboot.sh` を実行します。そのあと手順4のコマンドでパスワードを設定します。
+**オフライン版を SD カードで渡す場合**は、Linux PC でカードの `rootfs` を開き、`var/tmp/` に ZIP をコピーします。Pi の起動後、手順3の展開元に `/var/tmp/pideck-rpi-offline.zip` を指定してください。Windows や macOS では、USB メモリで ZIP を Pi のホームフォルダーに渡すか、手順2の `scp` を使えます。オフライン版の展開には標準の 512 MiB の `bootfs` を超える容量が必要です。
+
+**標準版を SD カードで渡す場合**は、空き容量を確認して ZIP 内の `pideck/` フォルダを `bootfs` にコピーします。Imager が作ったファイルはそのまま使い、Pi を起動してから SSH または Pi の端末で `sudo bash /boot/firmware/pideck/sd_card_boot/pideck-firstboot.sh` を実行します。そのあと手順4のコマンドでパスワードを設定します。
 
 ## Linux デスクトップで PiDeck を開く
 

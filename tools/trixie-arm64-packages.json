@@ -275,6 +275,11 @@
     "sha256": "09e682d520363b0478356d5befdb36d0833ec1f07fc335401b7d0d4ac81db8fe"
   },
   {
+    "file": "docker-cli_26.1.5+dfsg1-9+deb13u1+b1_arm64.deb",
+    "url": "https://deb.debian.org/debian/pool/main/d/docker.io/docker-cli_26.1.5%2bdfsg1-9%2bdeb13u1%2bb1_arm64.deb",
+    "sha256": "85b59a59e76bd1dfcd21d5f811a532823f649b6665c8e698d91de270d1f58377"
+  },
+  {
     "file": "libavahi-common-data_0.8-16_arm64.deb",
     "url": "https://deb.debian.org/debian/pool/main/a/avahi/libavahi-common-data_0.8-16_arm64.deb",
     "sha256": "75d80488f931f6cc577aaf366b1a17099bd4d0c179dfd33d014f564094255da9"
