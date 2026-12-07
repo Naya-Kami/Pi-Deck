@@ -1,13 +1,19 @@
 @echo off
 chcp 65001 >nul
-setlocal enabledelayedexpansion
+setlocal
 
 echo ============================================================
 echo   PiDeck SDカード かんたん書き込みツール v1.7 (Windows)
 echo   ※ Tailscale Auth Keyを最初から入れたい場合にご利用ください
 echo ============================================================
 echo.
+set "DRIVE="
 set /p DRIVE="microSDカードのドライブ文字を入力 (例 E): "
+if not defined DRIVE (
+  echo [エラー] ドライブ文字が入力されていません。
+  pause
+  exit /b 1
+)
 set "DRIVE=%DRIVE::=%"
 set "DRIVE=%DRIVE:\=%"
 
@@ -82,32 +88,19 @@ if exist "%TARGET%user-data" (
   exit /b 0
 )
 
+set "TSKEY="
+set "UIPASS="
 set /p TSKEY="Tailscale Auth Key (例 tskey-auth-... / 空欄でEnter可): "
 set /p UIPASS="ブラウザログイン用パスワード (4文字以上 / 空欄なら後から設定): "
 
 echo [3/3] 初回起動自動セットアップ設定 (user-data / meta-data) を配置中...
 if not exist "%TARGET%meta-data" copy "%APP_SRC%sd_card_boot\meta-data" "%TARGET%meta-data" >nul
-(
-  echo #cloud-config
-  echo hostname: pideck
-  echo manage_etc_hosts: true
-  echo runcmd:
-  echo   - ^|
-  echo     set -eu
-  echo     export PIDECK_PORT=8090
-  echo     export PIDECK_PREINSTALL_APPS="tailscale,nginx,uptime-kuma"
-  echo     export TS_HOSTNAME="pideck"
-  echo     export TS_AUTHKEY="%TSKEY%"
-  echo     export PIDECK_PASSWORD="%UIPASS%"
-  echo     for candidate in /boot/firmware/pideck /boot/pideck /boot/efi/pideck; do
-  echo       if [ -f "${candidate}/sd_card_boot/pideck-firstboot.sh" ]; then
-  echo         bash "${candidate}/sd_card_boot/pideck-firstboot.sh" "${candidate}"
-  echo         exit 0
-  echo       fi
-  echo     done
-  echo     echo 'PiDeck の配布ファイルが見つかりません。 https://github.com/Naya-Kami/Pi-Deck'
-  echo     exit 1
-) > "%TARGET%user-data"
+powershell -NoProfile -Command "$sq = [string][char]39; $dq = [string][char]34; $q = { param($v) $sq + ([string]$v).Replace($sq, ($sq + '\' + $sq + $sq)) + $sq }; $lines = @('#cloud-config', 'hostname: pideck', 'manage_etc_hosts: true', 'runcmd:', '  - |', '    set -eu', ('    export PIDECK_PORT=8090'), ('    export PIDECK_PREINSTALL_APPS=' + $dq + 'tailscale,nginx,uptime-kuma' + $dq), ('    export TS_HOSTNAME=' + $dq + 'pideck' + $dq), ('    export TS_AUTHKEY=' + (& $q $env:TSKEY)), ('    export PIDECK_PASSWORD=' + (& $q $env:UIPASS)), '    for candidate in /boot/firmware/pideck /boot/pideck /boot/efi/pideck; do', ('      if [ -f ' + $dq + '${candidate}/sd_card_boot/pideck-firstboot.sh' + $dq + ' ]; then'), ('        bash ' + $dq + '${candidate}/sd_card_boot/pideck-firstboot.sh' + $dq + ' ' + $dq + '${candidate}' + $dq), '        exit 0', '      fi', '    done', ('    echo ' + $sq + 'PiDeck の配布ファイルが見つかりません。 https://github.com/Naya-Kami/Pi-Deck' + $sq + ' >&2'), '    exit 1'); $out = Join-Path $env:TARGET 'user-data'; [System.IO.File]::WriteAllText($out, (($lines -join [char]10) + [char]10), (New-Object System.Text.UTF8Encoding($false)))"
+if errorlevel 1 (
+  echo [エラー] user-data の作成に失敗しました。
+  pause
+  exit /b 1
+)
 
 echo.
 echo ============================================================

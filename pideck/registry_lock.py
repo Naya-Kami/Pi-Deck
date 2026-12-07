@@ -10,7 +10,7 @@ class RegistryInUse(RuntimeError):
 
 @contextmanager
 def registry_writer(data_dir: Path):
-    data_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Keep the inode in place across restarts. Closing the descriptor releases
     # the OS lock even when the owning process is terminated.
     with (data_dir / ".registry.lock").open("a+b") as lock:

@@ -44,14 +44,35 @@ def _scan_python_ast(py_file: Path) -> List[str]:
     return issues
 
 
+def _scan_python_imports(py_file: Path, local_modules: set[str]) -> List[str]:
+    issues: List[str] = []
+    source = py_file.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(py_file))
+    allowed = sys.stdlib_module_names | local_modules
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".", 1)[0]
+                if top not in allowed:
+                    issues.append(f"{py_file.name}:{node.lineno}: non-stdlib import {alias.name}")
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            top = node.module.split(".", 1)[0]
+            if top not in allowed:
+                issues.append(f"{py_file.name}:{node.lineno}: non-stdlib import {node.module}")
+    return issues
+
+
 def run_security_audit(installed_apps: List[Dict[str, Any]] | None = None) -> Dict[str, Any]:
     py_files = sorted(BASE_DIR.glob("*.py"))
+    local_modules = {f.stem for f in py_files}
     ast_issues: List[str] = []
+    dep_issues: List[str] = []
     checksums: Dict[str, str] = {}
 
     for f in py_files:
         checksums[f.name] = hashlib.sha256(f.read_bytes()).hexdigest()[:16]
         ast_issues.extend(_scan_python_ast(f))
+        dep_issues.extend(_scan_python_imports(f, local_modules))
 
     ui_file = BASE_DIR / "static" / "index.html"
     ui_issues: List[str] = []
@@ -93,8 +114,8 @@ def run_security_audit(installed_apps: List[Dict[str, Any]] | None = None) -> Di
             "id": "zero_pip_deps",
             "title": "外部Pythonパッケージ依存ゼロ",
             "detail": "Python 3標準ライブラリのみで動作（サプライチェーン攻撃リスクを排除）",
-            "passed": True,
-            "issues": [],
+            "passed": len(dep_issues) == 0,
+            "issues": dep_issues,
         },
         {
             "id": "catalog_verified",

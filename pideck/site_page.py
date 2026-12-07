@@ -47,8 +47,10 @@ def page_fields(source: str) -> dict | None:
             pass
     # Untouched starter pages from earlier releases also support text editing.
     legacy = re.search(r"<div class='card'><h1>([^<]+)</h1>", source)
-    if legacy and len(legacy[1]) <= 160 and source == legacy_starter(legacy[1]):
-        return {"title": unescape(legacy[1]), "body": "PiDeck で稼働中の Web サーバーです。"}
+    if legacy:
+        legacy_title = unescape(legacy[1])
+        if legacy_title.strip() and len(legacy_title) <= 160 and source == legacy_starter(legacy[1]):
+            return {"title": legacy_title, "body": "PiDeck で稼働中の Web サーバーです。"}
     return None
 
 

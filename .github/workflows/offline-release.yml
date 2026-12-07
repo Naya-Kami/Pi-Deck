@@ -10,7 +10,7 @@ on:
       - '.github/workflows/offline-release.yml'
   push:
     tags:
-      - v1.8.1
+      - "v*"
 
 permissions:
   contents: read

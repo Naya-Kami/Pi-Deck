@@ -1,5 +1,6 @@
 """Exercise the management buttons with a real container engine and Chromium."""
 
+import base64
 import io
 import os
 import shutil
@@ -40,10 +41,11 @@ def read_page(port):
             time.sleep(0.1)
 
 
-def site_zip(index, html):
+def site_zip(files):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr(index, html)
+        for name, content in files.items():
+            archive.writestr(name, content)
     return {"name": "site.zip", "mimeType": "application/zip", "buffer": buffer.getvalue()}
 
 
@@ -113,16 +115,31 @@ class LiveBrowserTest(unittest.TestCase):
         nav("web")
         with page.expect_file_chooser() as chooser:
             action("trigger-zip-deploy").filter(has_text="ZIPからサイト公開").click()
-        chooser.value.set_files(site_zip("index.htm", "published from browser"))
+        html = '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="assets/style.css"><h1>ZIP のページ</h1><img src="assets/pixel.png"><script src="assets/site.js"></script>'
+        pixel = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGxkAAAAASUVORK5CYII=")
+        chooser.value.set_files(site_zip({
+            "project/package.json": '{"scripts":{"build":"vite build"}}',
+            "project/index.html": "development page",
+            "project/dist/index.htm": html,
+            "project/dist/assets/style.css": "h1 { color: rgb(12, 34, 56); }",
+            "project/dist/assets/site.js": "document.title = 'ZIP ready'",
+            "project/dist/assets/pixel.png": pixel,
+        }))
         page.locator("#zipSiteName").fill(site_name.removeprefix("site-"))
         page.locator("#zipSitePort").fill(str(web_port))
         action("submit-zip-deploy").click()
+        expect(page).to_have_url(f"http://127.0.0.1:{web_port}/", timeout=20000)
+        expect(page.get_by_role("heading", name="ZIP のページ")).to_have_css("color", "rgb(12, 34, 56)")
+        expect(page).to_have_title("ZIP ready")
+        self.assertEqual(1, page.locator("img").evaluate("(image) => image.naturalWidth"))
+        self.assertEqual(404, page.request.get(f"http://127.0.0.1:{web_port}/package.json").status)
+        page.go_back()
+        nav("web")
         update = page.locator(f'#webAppsGrid [data-action="trigger-zip-update"][data-app="{site_name}"]')
         expect(update).to_be_visible(timeout=20000)
-        self.assertEqual("published from browser", read_page(web_port))
         with page.expect_file_chooser() as chooser:
             update.click()
-        chooser.value.set_files(site_zip("index.html", "updated from browser"))
+        chooser.value.set_files(site_zip({"site/pages/home.html": "updated from browser"}))
         expect(page.locator("#toastStack")).to_contain_text("を更新しました")
         self.assertEqual("updated from browser", read_page(web_port))
 

@@ -67,6 +67,12 @@ class PublishedSiteTest(unittest.TestCase):
                 runtime.save_site_html(name, "edited original")
                 with self.assertRaisesRegex(ValueError, "index.html"):
                     runtime.update_site_zip(name, archive({"site.css": b"body {}"}))
+                for invalid in (
+                    {"one/index.html": "one", "two/index.html": "two"},
+                    {"package.json": '{"scripts":{"build":"vite build"}}', "index.html": "dev"},
+                ):
+                    with self.assertRaises(ValueError):
+                        runtime.update_site_zip(name, archive(invalid))
                 self.assertEqual(read_page(url + "/index.htm"), b"edited original")
                 self.assertEqual(read_page(url), b"edited original")
                 self.assertEqual(read_page(url + "/old.txt"), b"old")

@@ -664,7 +664,7 @@
         <div class="zip-dropzone" id="webZipDropzone" data-action="trigger-zip-deploy">
           <div style="font-size:28px;margin-bottom:6px;">📦</div>
           <div style="font-size:15px;font-weight:700;">サイトの ZIP ファイルをここにドロップ（またはクリックして選択）</div>
-          <div style="font-size:12.5px;color:var(--text-secondary);margin-top:4px;">HTML / CSS / JS / 画像入りの ZIP を自動で安全性チェック（Zip-Slip 防止）して専用ポートで即公開します</div>
+          <div style="font-size:12.5px;color:var(--text-secondary);margin-top:4px;">ZIP 内の HTML を、同梱の CSS・JavaScript・画像と一緒に公開します。</div>
         </div>
         <input type="file" id="deployZipInput" accept=".zip,application/zip" class="hidden" data-change="deploy-zip-file" />
         <input type="file" id="updateZipInput" accept=".zip,application/zip" class="hidden" data-change="update-zip-file" />
@@ -931,7 +931,7 @@
     <div class="modal-head">
       <h3 class="modal-title">PiDeck のロックを解除</h3>
     </div>
-    <p id="initialSetupHint" class="settings-hint hidden">配布 ZIP からインストールした場合は、Pi の端末または Imager で設定したアカウントの SSH セッションで、次のコマンドを実行してください。設定したパスワードでログインします。<br><code>sudo python3 /opt/pideck/server.py --init-password --data-dir /var/lib/pideck</code></p>
+    <p id="initialSetupHint" class="settings-hint hidden">初回パスワードが未設定の場合は、Pi の端末または SSH セッションで次のコマンドを実行してパスワードを設定してください。<br>システム導入時: <code>sudo python3 /opt/pideck/server.py --init-password --data-dir /var/lib/pideck</code><br>ユーザー導入時: <code>python3 &lt;展開先&gt;/pideck/server.py --init-password --data-dir ~/.pideck</code></p>
     <div class="field">
       <label for="loginPassword">パスワード / パスコード</label>
       <input class="input" id="loginPassword" type="password" placeholder="パスワードを入力" />
@@ -1000,14 +1000,15 @@ function syncThemeIcon() {
 
 async function apiFetch(path, options = {}) {
   const resp = await fetch(path, {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
     ...options,
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
   });
-  const data = await resp.json();
+  const data = await resp.json().catch(() => ({}));
   if (resp.status === 401) {
     document.getElementById("initialSetupHint").classList.toggle("hidden", !data.setup_required);
     document.getElementById("loginBackdrop").classList.add("open");
-    throw new Error(path === "/api/auth/login" ? data.error : "認証が必要です");
+    document.getElementById("loginPassword")?.focus();
+    throw new Error(path === "/api/auth/login" ? (data.error || "ログインに失敗しました") : "認証が必要です");
   }
   if (!resp.ok) throw new Error(data.error || "エラーが発生しました");
   return data;
@@ -1016,6 +1017,17 @@ async function apiFetch(path, options = {}) {
 // =========================================================================
 // Rendering
 // =========================================================================
+function safeAccent(val) {
+  return typeof val === "string" && /^#[0-9a-fA-F]{6}$/.test(val.trim()) ? val.trim() : "#007AFF";
+}
+function safeHttpUrl(u) {
+  try {
+    const parsed = new URL(String(u || ""), window.location.origin);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : "#";
+  } catch (_) {
+    return "#";
+  }
+}
 function formatUptime(sec) {
   const d = Math.floor(sec / 86400);
   const h = Math.floor((sec % 86400) / 3600);
@@ -1123,7 +1135,8 @@ function renderSystem() {
   const mobileHint = document.getElementById("mobileAccessHint");
   if (mobileHint) {
     const tsPart = m.tailscale_host?.connected ? ` ／ 外出先(Tailscale): http://${m.tailscale_host.ip}:${sys.server.port}` : " ／ 外出先用 URL は Pi 本体の Tailscale 接続後に表示";
-    const localName = `http://${m.hostname}.local:${sys.server.port}`;
+    const shortHost = (m.hostname || "pideck").split(".")[0] || "pideck";
+    const localName = `http://${shortHost}.local:${sys.server.port}`;
     mobileHint.textContent = localOnly ? `本体のブラウザで http://127.0.0.1:${sys.server.port} を開いてください。` : `自宅Wi-Fi: ${lanUrl ? `${lanUrl} (または ${localName})` : localName}${tsPart}`;
   }
 
@@ -1136,9 +1149,13 @@ function renderSystem() {
 }
 
 function getLanUrl() {
-  const ip = STATE.system?.metrics?.lan_ip;
+  const host = STATE.system?.server?.host;
   const port = STATE.system?.server?.port;
-  return STATE.system?.server?.host === "0.0.0.0" && ip && port && !ip.startsWith("127.") ? `http://${ip}:${port}` : null;
+  if (!port) return null;
+  const isLoopbackBind = !host || host === "127.0.0.1" || host === "localhost" || host === "::1";
+  if (isLoopbackBind) return null;
+  const ip = host === "0.0.0.0" || host === "::" ? STATE.system?.metrics?.lan_ip : host;
+  return ip && !ip.startsWith("127.") ? `http://${ip}:${port}` : null;
 }
 
 function appUrl(app) {
@@ -1181,11 +1198,12 @@ function appStatusLabel(status) {
 function renderAppCard(app) {
   const running = app.status === "running";
   const url = appUrl(app);
+  const accent = safeAccent(app.accent);
   const nameAttr = escapeHtml(app.name);
   return `
     <div class="card app-card">
       <div class="app-top">
-        <div class="squircle" style="background:linear-gradient(145deg, ${app.accent || '#007AFF'}, ${app.accent || '#007AFF'}cc);">${iconSvg(app.icon)}</div>
+        <div class="squircle" style="background:linear-gradient(145deg, ${accent}, ${accent}cc);">${iconSvg(app.icon)}</div>
         <div style="min-width:0;flex:1;">
           <div class="app-title">${escapeHtml(app.display_name || app.name)}</div>
           <div class="app-sub">
@@ -1206,7 +1224,7 @@ function renderAppCard(app) {
       </div>
       <div class="app-footer">
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          ${url && running ? `<a class="btn btn-soft btn-sm" href="${url}" target="_blank" rel="noopener">開く ↗</a>` : ''}
+          ${url && running ? `<a class="btn btn-soft btn-sm" href="${escapeHtml(safeHttpUrl(url))}" target="_blank" rel="noopener noreferrer">開く ↗</a>` : ''}
           ${app.editable_html ? `<button class="btn btn-soft btn-sm" data-action="edit-page" data-app="${nameAttr}">ページを編集</button><button class="btn btn-soft btn-sm" data-action="trigger-zip-update" data-app="${nameAttr}">ZIP更新</button>` : ''}
           <button class="btn btn-soft btn-sm" data-action="open-reconfig" data-app="${nameAttr}">設定</button>
           <button class="btn btn-soft btn-sm" data-action="view-logs" data-app="${nameAttr}">ログ</button>
@@ -1219,10 +1237,11 @@ function renderAppCard(app) {
 
 function renderCatalogCard(tpl) {
   const installed = STATE.apps.some(a => a.template_id === tpl.id || a.name === tpl.id);
+  const accent = safeAccent(tpl.accent);
   return `
     <div class="card app-card">
       <div class="app-top">
-        <div class="squircle" style="background:linear-gradient(145deg, ${tpl.accent}, ${tpl.accent}cc);">${iconSvg(tpl.icon)}</div>
+        <div class="squircle" style="background:linear-gradient(145deg, ${accent}, ${accent}cc);">${iconSvg(tpl.icon)}</div>
         <div style="min-width:0;flex:1;">
           <div class="app-title">${escapeHtml(tpl.name)}</div>
           <div class="app-sub">${escapeHtml(tpl.category_label)} · ARM64対応</div>
@@ -1231,7 +1250,7 @@ function renderCatalogCard(tpl) {
       <p class="app-desc">${escapeHtml(tpl.description)}</p>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
         <span class="badge badge-green">✓ 公式検証済み</span>
-        <a class="link-subtle" href="${escapeHtml(tpl.source_url)}" target="_blank" rel="noopener">公式ソースを確認 ↗</a>
+        <a class="link-subtle" href="${escapeHtml(safeHttpUrl(tpl.source_url))}" target="_blank" rel="noopener noreferrer">公式ソースを確認 ↗</a>
       </div>
       <div class="app-footer">
         <span style="font-size:12px;color:var(--text-tertiary);">${tpl.default_port ? `既定ポート: ${tpl.default_port}` : 'ポート開放不要'}</span>
@@ -1294,7 +1313,7 @@ function renderAppsAndViews() {
     return `
       <div class="settings-row" style="flex-wrap:wrap;">
         <div style="display:flex;align-items:center;gap:12px;min-width:220px;">
-          <div class="squircle" style="width:40px;height:40px;border-radius:11px;background:${app.accent || '#007AFF'}">${iconSvg(app.icon)}</div>
+          <div class="squircle" style="width:40px;height:40px;border-radius:11px;background:${safeAccent(app.accent)}">${iconSvg(app.icon)}</div>
           <div>
             <div class="settings-label">${escapeHtml(app.display_name || app.name)} <span class="badge ${running ? 'badge-green' : 'badge-orange'}">${appStatusLabel(app.status)}</span></div>
             <div class="settings-hint" style="font-family:var(--mono);">${escapeHtml(app.image)} ${app.port ? `· :${app.port}` : ''}</div>
@@ -1349,7 +1368,10 @@ function renderSecurityAudit() {
 // =========================================================================
 function nextFreePort(startPort) {
   const used = new Set((STATE.system && STATE.system.runtime && STATE.system.runtime.used_ports) || []);
-  STATE.apps.forEach(a => { if (a.port) used.add(Number(a.port)); });
+  STATE.apps.forEach(a => {
+    if (a.port) used.add(Number(a.port));
+    (a.extra_ports || []).forEach(ep => { if (ep.host) used.add(Number(ep.host)); });
+  });
   let p = Math.max(1024, startPort || 8080);
   while (used.has(p) && p < 65000) p += 1;
   return p;
@@ -1401,7 +1423,8 @@ function openSpotlight() {
     const rows = [];
     STATE.apps.forEach(a => {
       if (!q || a.name.toLowerCase().includes(q) || (a.display_name || "").toLowerCase().includes(q)) {
-        rows.push(`<button class="spotlight-item" data-action="view-logs" data-app="${escapeHtml(a.name)}"><span><strong>${escapeHtml(a.display_name || a.name)}</strong>（稼働中のログを表示）</span><span class="badge badge-green">稼働中</span></button>`);
+        const isRunning = a.status === "running";
+        rows.push(`<button class="spotlight-item" data-action="view-logs" data-app="${escapeHtml(a.name)}"><span><strong>${escapeHtml(a.display_name || a.name)}</strong>（ログを表示）</span><span class="badge ${isRunning ? "badge-green" : "badge-orange"}">${escapeHtml(appStatusLabel(a.status))}</span></button>`);
       }
     });
     STATE.catalog.forEach(c => {
@@ -1474,20 +1497,7 @@ function openInstallModal(tplId) {
       <button class="btn btn-primary" data-action="submit-install" data-tpl="${escapeHtml(tpl.id)}">インストールして起動</button>
     </div>
   `);
-  const portInp = document.getElementById("instPort");
-  if (portInp) {
-    portInp.addEventListener("input", () => {
-      const val = Number(portInp.value);
-      const clash = STATE.apps.find(a => Number(a.port) === val && val > 0);
-      const warn = document.getElementById("instPortWarn");
-      if (clash) {
-        warn.textContent = `⚠ ポート ${val} は「${clash.name}」が使用中です。空きポート例: ${nextFreePort(val + 1)}`;
-        warn.classList.remove("hidden");
-      } else {
-        warn.classList.add("hidden");
-      }
-    });
-  }
+  bindPortWarning("instPort", "instPortWarn");
 }
 
 async function submitInstall(button) {
@@ -1495,13 +1505,24 @@ async function submitInstall(button) {
   const tplId = button.dataset.tpl;
   const name = document.getElementById("instName").value.trim();
   const portEl = document.getElementById("instPort");
-  const port = portEl ? Number(portEl.value) : 0;
+  const feedback = document.getElementById("installFeedback");
+  const form = document.getElementById("modalBody");
+  let port = 0;
+  if (portEl) {
+    const portStr = portEl.value.trim();
+    port = Number(portStr);
+    if (!portStr || !Number.isInteger(port) || port < 1 || port > 65535) {
+      const advanced = form.querySelector("details");
+      if (advanced) advanced.open = true;
+      feedback.textContent = "公開ポート番号は 1〜65535 の整数で入力してください。";
+      portEl.focus();
+      return;
+    }
+  }
   const env = {};
   document.querySelectorAll("[data-env-key]").forEach(inp => { env[inp.dataset.envKey] = inp.value.trim(); });
   const tailscale_exit_node = document.getElementById("tailscaleExitNode")?.checked || undefined;
   const dns_port = document.getElementById("adguardDnsPort")?.value;
-  const feedback = document.getElementById("installFeedback");
-  const form = document.getElementById("modalBody");
   const inputs = form.querySelectorAll("input");
   const cancel = form.querySelector('[data-action="close-modal"]');
   button.disabled = true;
@@ -1518,7 +1539,7 @@ async function submitInstall(button) {
         <div class="modal-actions">
           <button class="btn btn-soft" data-action="close-modal">閉じる</button>
           <button class="btn btn-soft" data-action="view-logs" data-app="${escapeHtml(result.app.name)}">ログを見る</button>
-          ${url ? `<a class="btn btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener">ページを開く ↗</a>` : ""}
+          ${url ? `<a class="btn btn-primary" href="${escapeHtml(safeHttpUrl(url))}" target="_blank" rel="noopener noreferrer">ページを開く ↗</a>` : ""}
         </div>`);
     } else {
       showToast(`${name} を起動しました`, "success");
@@ -1540,7 +1561,7 @@ function openNewSiteModal() {
   openModal("新しい静的Webサイトを作成", `
     <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">公式 Nginx (Alpine) コンテナで専用ポートのWebサイトを即座に公開します。</p>
     <div class="field"><label>サイト名（例: portfolio, blog）</label><input class="input" id="siteName" value="my-site" /></div>
-    <div class="field"><label>公開ポート番号</label><input class="input" id="sitePort" type="number" value="${suggestedPort}" /><div class="port-warn hidden" id="sitePortWarn"></div></div>
+    <div class="field"><label>公開ポート番号</label><input class="input" id="sitePort" type="number" min="1" max="65535" value="${suggestedPort}" /><div class="port-warn hidden" id="sitePortWarn"></div></div>
     <div class="field"><label>index.html の初期内容</label>
       <textarea class="textarea" id="siteHtml">&lt;!doctype html&gt;
 &lt;html lang="ja"&gt;
@@ -1559,20 +1580,32 @@ function openNewSiteModal() {
   bindPortWarning("sitePort", "sitePortWarn");
 }
 
-async function submitNewSite() {
+async function submitNewSite(button) {
+  if (button && button.disabled) return;
   const rawName = document.getElementById("siteName").value.trim() || "my-site";
-  const name = rawName.startsWith("site-") ? rawName : `site-${rawName}`;
-  const port = Number(document.getElementById("sitePort").value);
+  const name = rawName.toLowerCase().startsWith("site-") ? rawName : `site-${rawName}`;
+  const portEl = document.getElementById("sitePort");
+  const portStr = portEl.value.trim();
+  const port = Number(portStr);
+  if (!portStr || !Number.isInteger(port) || port < 1 || port > 65535) {
+    showToast("公開ポート番号は 1〜65535 の整数で入力してください。", "error");
+    portEl.focus();
+    return;
+  }
   const static_html = document.getElementById("siteHtml").value;
+  if (button) button.disabled = true;
   try {
-    closeModal();
     await apiFetch("/api/apps/install", {
       method: "POST",
       body: JSON.stringify({ template_id: "nginx", name, display_name: `Webサイト: ${rawName}`, port, static_html }),
     });
+    closeModal();
     showToast(`Webサイト「${rawName}」を公開しました`, "success");
     await refreshAll(false);
-  } catch (err) { showToast(err.message, "error"); }
+  } catch (err) {
+    if (button) button.disabled = false;
+    showToast(err.message, "error");
+  }
 }
 
 function showPageForm(app = null, documentData = null) {
@@ -1635,7 +1668,7 @@ function showPageForm(app = null, documentData = null) {
           <p>${escapeHtml(page.title)}</p>
           <div class="modal-actions">
             <button class="btn btn-soft" data-action="close-modal">閉じる</button>
-            ${url && saved.status === "running" ? `<a class="btn btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener">ページを開く ↗</a>` : ""}
+            ${url && saved.status === "running" ? `<a class="btn btn-primary" href="${escapeHtml(safeHttpUrl(url))}" target="_blank" rel="noopener noreferrer">ページを開く ↗</a>` : ""}
           </div>`);
       } else {
         showToast(message, "success");
@@ -1704,8 +1737,8 @@ function openCustomAppModal() {
     <div class="field"><label>アプリ名（英数字・ハイフン）</label><input class="input" id="customName" placeholder="例: my-api" /></div>
     <div class="field"><label>コンテナイメージ</label><input class="input" id="customImage" placeholder="例: docker.io/library/httpd:alpine" /></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-      <div class="field"><label>ホスト側ポート</label><input class="input" id="customHostPort" type="number" value="${suggestedPort}" /><div class="port-warn hidden" id="customPortWarn"></div></div>
-      <div class="field"><label>コンテナ側ポート</label><input class="input" id="customContainerPort" type="number" value="80" /></div>
+      <div class="field"><label>ホスト側ポート</label><input class="input" id="customHostPort" type="number" min="0" max="65535" value="${suggestedPort}" /><div class="port-warn hidden" id="customPortWarn"></div></div>
+      <div class="field"><label>コンテナ側ポート</label><input class="input" id="customContainerPort" type="number" min="1" max="65535" value="80" /></div>
     </div>
     <div class="modal-actions">
       <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
@@ -1772,25 +1805,39 @@ function openReconfigureModal(name) {
   bindPortWarning("reconfPort", "reconfPortWarn", app.name);
 }
 
-async function submitReconfigure(name) {
+async function submitReconfigure(name, button) {
+  if (button && button.disabled) return;
   const display_name = document.getElementById("reconfDisplay").value.trim();
   const portEl = document.getElementById("reconfPort");
-  const port = portEl ? Number(portEl.value) : undefined;
+  let port;
+  if (portEl) {
+    const portStr = portEl.value.trim();
+    port = Number(portStr);
+    if (!portStr || !Number.isInteger(port) || port < 0 || port > 65535) {
+      showToast("公開ポート番号は 0〜65535 の整数で入力してください。", "error");
+      portEl.focus();
+      return;
+    }
+  }
   const env = {};
   document.querySelectorAll("[data-reconf-env]").forEach(inp => { env[inp.dataset.reconfEnv] = inp.value.trim(); });
   const exitNode = document.getElementById("tailscaleExitNode");
   const wasExitNode = Boolean(STATE.apps.find(app => app.name === name)?.tailscale_exit_node);
   const dns_port = document.getElementById("adguardDnsPort")?.value;
   const tailscale_exit_node = exitNode && exitNode.checked !== wasExitNode ? exitNode.checked : undefined;
+  if (button) button.disabled = true;
   try {
-    closeModal();
     await apiFetch(`/api/apps/${encodeURIComponent(name)}/reconfigure`, {
       method: "POST",
       body: JSON.stringify({ display_name, port, env, tailscale_exit_node, dns_port }),
     });
+    closeModal();
     showToast(`${name} の設定を更新しました`, "success");
     await refreshAll(false);
-  } catch (err) { showToast(err.message, "error"); }
+  } catch (err) {
+    if (button) button.disabled = false;
+    showToast(err.message, "error");
+  }
 }
 
 let _PENDING_ZIP_UPDATE_APP = null;
@@ -1805,33 +1852,45 @@ function openZipDeployConfirm(file) {
   const suggestedPort = nextFreePort(8085);
   window._PENDING_DEPLOY_ZIP_FILE = file;
   openModal("ZIP からサイトを公開", `
-    <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">選択中: <strong>${escapeHtml(file.name)}</strong> (${(file.size / 1024).toFixed(1)} KB)<br>単一フォルダ入り ZIP も自動で展開ルートを調整して公開します。</p>
+    <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">選択中: <strong>${escapeHtml(file.name)}</strong> (${(file.size / 1024).toFixed(1)} KB)<br>公開が完了すると、このタブで ZIP 内のページが開きます。</p>
     <div class="field"><label>サイト識別名（英数字・ハイフン）</label><input class="input" id="zipSiteName" value="${escapeHtml(stem)}" /></div>
-    <div class="field"><label>公開ポート番号</label><input class="input" id="zipSitePort" type="number" value="${suggestedPort}" /><div class="port-warn hidden" id="zipSitePortWarn"></div></div>
+    <div class="field"><label>公開ポート番号</label><input class="input" id="zipSitePort" type="number" min="1" max="65535" value="${suggestedPort}" /><div class="port-warn hidden" id="zipSitePortWarn"></div></div>
     <div class="modal-actions">
       <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
-      <button class="btn btn-primary" data-action="submit-zip-deploy">展開して公開する</button>
+      <button class="btn btn-primary" data-action="submit-zip-deploy">公開してページを開く</button>
     </div>
   `);
   bindPortWarning("zipSitePort", "zipSitePortWarn");
 }
 
-async function submitZipDeploy() {
+async function submitZipDeploy(button) {
+  if (button && button.disabled) return;
   const file = window._PENDING_DEPLOY_ZIP_FILE;
   if (!file) return;
   const rawName = (document.getElementById("zipSiteName").value || "my-site").trim();
-  const port = Number(document.getElementById("zipSitePort").value || 8085);
-  closeModal();
+  const portEl = document.getElementById("zipSitePort");
+  const portStr = portEl.value.trim();
+  const port = Number(portStr);
+  if (!portStr || !Number.isInteger(port) || port < 1 || port > 65535) {
+    showToast("公開ポート番号は 1〜65535 の整数で入力してください。", "error");
+    portEl.focus();
+    return;
+  }
+  if (button) button.disabled = true;
   showToast(`${file.name} を展開して公開しています...`, "info");
   try {
     const url = `/api/sites/deploy-zip?name=${encodeURIComponent(rawName)}&port=${encodeURIComponent(port)}&display_name=${encodeURIComponent("Webサイト: " + rawName)}`;
-    const resp = await fetch(url, { method: "POST", headers: { "Content-Type": "application/zip" }, body: file });
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error || "公開に失敗しました");
-    showToast(`「${rawName}」を公開しました（${data.files_extracted}ファイル展開）`, "success");
-    window._PENDING_DEPLOY_ZIP_FILE = null;
+    const data = await apiFetch(url, { method: "POST", headers: { "Content-Type": "application/zip" }, body: file });
+    if (window._PENDING_DEPLOY_ZIP_FILE === file) window._PENDING_DEPLOY_ZIP_FILE = null;
+    if (button.isConnected && document.getElementById("modalBackdrop").classList.contains("open")) {
+      closeModal();
+      window.location.assign(appUrl(data.app));
+      return;
+    }
+    showToast(`「${rawName}」を公開しました`, "success");
     await refreshAll(false);
   } catch (err) {
+    if (button) button.disabled = false;
     showToast(err.message, "error");
   }
 }
@@ -1846,13 +1905,11 @@ async function handleZipUpdateFile(file) {
   }
   showToast(`${appName} を ${file.name} で更新中...`, "info");
   try {
-    const resp = await fetch(`/api/apps/${encodeURIComponent(appName)}/upload-zip`, {
+    const data = await apiFetch(`/api/apps/${encodeURIComponent(appName)}/upload-zip`, {
       method: "POST",
       headers: { "Content-Type": "application/zip" },
       body: file,
     });
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error || "更新に失敗しました");
     showToast(`${appName} を更新しました（${data.files_extracted}ファイル展開）`, "success");
     await refreshAll(false);
   } catch (err) {
@@ -1878,17 +1935,40 @@ async function handleImportBackup(file) {
   }
 }
 
-async function submitCustomApp() {
+async function submitCustomApp(button) {
+  if (button && button.disabled) return;
   const name = document.getElementById("customName").value.trim();
   const image = document.getElementById("customImage").value.trim();
-  const port = Number(document.getElementById("customHostPort").value);
-  const container_port = Number(document.getElementById("customContainerPort").value);
+  if (!name || !image) {
+    showToast("アプリ名とコンテナイメージを入力してください。", "error");
+    return;
+  }
+  const hostPortEl = document.getElementById("customHostPort");
+  const cPortEl = document.getElementById("customContainerPort");
+  const hostPortStr = hostPortEl.value.trim();
+  const cPortStr = cPortEl.value.trim();
+  const port = Number(hostPortStr);
+  const container_port = Number(cPortStr);
+  if (!hostPortStr || !Number.isInteger(port) || port < 0 || port > 65535) {
+    showToast("ホスト側ポートは 0〜65535 の整数で入力してください。", "error");
+    hostPortEl.focus();
+    return;
+  }
+  if (!cPortStr || !Number.isInteger(container_port) || container_port < 1 || container_port > 65535) {
+    showToast("コンテナ側ポートは 1〜65535 の整数で入力してください。", "error");
+    cPortEl.focus();
+    return;
+  }
+  if (button) button.disabled = true;
   try {
-    closeModal();
     await apiFetch("/api/apps/install", { method: "POST", body: JSON.stringify({ name, image, port, container_port }) });
+    closeModal();
     showToast(`${name} を起動しました`, "success");
     await refreshAll(false);
-  } catch (err) { showToast(err.message, "error"); }
+  } catch (err) {
+    if (button) button.disabled = false;
+    showToast(err.message, "error");
+  }
 }
 
 async function controlApp(name, action) {
@@ -1950,6 +2030,14 @@ function downloadCustomUserData() {
   const pass = document.getElementById("sdWifiPass").value;
   const tsKey = document.getElementById("sdTsAuthKey").value.trim();
   const uiPass = document.getElementById("sdUiPass").value;
+  if ([ssid, pass, tsKey, uiPass].some(v => /[\r\n]/.test(v))) {
+    showToast("入力値に改行を含めることはできません。", "error");
+    return;
+  }
+  if (uiPass && uiPass.length < 4) {
+    showToast("初回ログイン用パスワードは4文字以上にしてください。", "error");
+    return;
+  }
   const apps = Array.from(document.querySelectorAll(".sd-pre-app:checked")).map(el => el.value).join(",");
   const shellQuote = value => "'" + value.replace(/'/g, "'\\''") + "'";
   const wifiCommand = ssid ? `\n    nmcli dev wifi connect ${shellQuote(ssid)} password ${shellQuote(pass)} || true` : "";
@@ -2052,10 +2140,10 @@ async function exportBackup() {
 function openDataBackup() {
   openModal("アプリと保存データのバックアップ", `
     <p>稼働中のコンテナはデータのコピー中だけ順番に停止します。アプリのキーや保存データを含むため、ファイルは安全な場所に保存してください。</p>
-    <div class="modal-actions">
-      <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
-      <a class="btn btn-primary" href="/api/backup/data" download target="_blank" rel="noopener">バックアップを作成</a>
-    </div>
+    <form class="modal-actions" method="post" action="/api/backup/data">
+      <button type="button" class="btn btn-soft" data-action="close-modal">キャンセル</button>
+      <button type="submit" class="btn btn-primary">バックアップを作成</button>
+    </form>
   `);
 }
 
@@ -2104,11 +2192,11 @@ async function checkReadiness(button) {
       <div><div class="settings-label">${escapeHtml(item.name)} · ${item.ok ? "確認済み" : "要確認"}</div>
       <div class="settings-hint">${escapeHtml(item.detail)}</div>
       ${!item.ok && item.command ? `<code>${escapeHtml(item.command)}</code>` : ""}</div>
-      ${!item.ok ? `<a class="btn btn-soft btn-sm" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">入手方法</a>` : ""}
+      ${!item.ok ? `<a class="btn btn-soft btn-sm" href="${escapeHtml(safeHttpUrl(item.url))}" target="_blank" rel="noopener noreferrer">入手方法</a>` : ""}
     </div>`;
     results.innerHTML = `<div class="settings-row">
       配布ファイル ${data.files.length - failedFiles.length} / ${data.files.length} 件確認
-      <a href="${escapeHtml(data.repository)}" target="_blank" rel="noopener noreferrer">配布元</a>
+      <a href="${escapeHtml(safeHttpUrl(data.repository))}" target="_blank" rel="noopener noreferrer">配布元</a>
     </div>${[...failedFiles, ...data.runtime, ...data.images].map(row).join("")}`;
     await refreshAll(false);
   } catch (err) {
@@ -2153,9 +2241,15 @@ async function loadSecurityAudit(notify = false) {
 }
 
 let refreshing = false;
+let refreshQueued = false;
+let refreshQueuedNotify = false;
 
 async function refreshAll(notify = false) {
-  if (refreshing) return;
+  if (refreshing) {
+    refreshQueued = true;
+    refreshQueuedNotify = refreshQueuedNotify || notify;
+    return;
+  }
   refreshing = true;
   const notice = document.getElementById("connectionNotice");
   const indicator = document.getElementById("engineStatusText");
@@ -2176,6 +2270,7 @@ async function refreshAll(notify = false) {
     notice.classList.add("hidden");
     if (STATE.view === "vpn") loadTailscaleStatus();
     if (STATE.view === "security") await loadSecurityAudit(false);
+    if (STATE.view === "settings") await loadInitialApps();
     if (notify) showToast("最新状態に更新しました", "info");
   } catch (err) {
     controller.abort();
@@ -2191,6 +2286,12 @@ async function refreshAll(notify = false) {
   } finally {
     clearTimeout(timer);
     refreshing = false;
+    if (refreshQueued) {
+      const queuedNotify = refreshQueuedNotify;
+      refreshQueued = false;
+      refreshQueuedNotify = false;
+      await refreshAll(queuedNotify);
+    }
   }
 }
 
@@ -2214,8 +2315,8 @@ document.addEventListener("click", (ev) => {
   else if (act === "open-new-site") openNewSiteModal();
   else if (act === "open-install") openInstallModal(btn.dataset.tpl);
   else if (act === "submit-install") submitInstall(btn);
-  else if (act === "submit-new-site") submitNewSite();
-  else if (act === "submit-custom") submitCustomApp();
+  else if (act === "submit-new-site") submitNewSite(btn);
+  else if (act === "submit-custom") submitCustomApp(btn);
   else if (act === "edit-html") openPageEditor(btn.dataset.app, true);
   else if (act === "view-logs") openLogsModal(btn.dataset.app);
   else if (act === "view-cmd") openCommandModal(btn.dataset.app);
@@ -2224,10 +2325,10 @@ document.addEventListener("click", (ev) => {
     copyText(txt).then(ok => showToast(ok ? "コマンドをコピーしました" : "コピーに失敗しました", ok ? "success" : "error"));
   }
   else if (act === "open-reconfig") openReconfigureModal(btn.dataset.app);
-  else if (act === "submit-reconfig") submitReconfigure(btn.dataset.app);
+  else if (act === "submit-reconfig") submitReconfigure(btn.dataset.app, btn);
   else if (act === "trigger-import") { const inp = document.getElementById("importBackupInput"); inp.value = ""; inp.click(); }
   else if (act === "trigger-zip-deploy") { const inp = document.getElementById("deployZipInput"); inp.value = ""; inp.click(); }
-  else if (act === "submit-zip-deploy") submitZipDeploy();
+  else if (act === "submit-zip-deploy") submitZipDeploy(btn);
   else if (act === "trigger-zip-update") { _PENDING_ZIP_UPDATE_APP = btn.dataset.app; const inp = document.getElementById("updateZipInput"); inp.value = ""; inp.click(); }
   else if (act === "copy-logs") {
     const txt = document.getElementById("logTerminal").textContent;
@@ -2235,7 +2336,7 @@ document.addEventListener("click", (ev) => {
   }
   else if (act === "download-userdata") downloadCustomUserData();
   else if (act === "copy-fedora-cmd") {
-    copyText("sudo bash /boot/efi/pideck/sd_card_boot/pideck-firstboot.sh").then(() => showToast("Fedora用コマンドをコピーしました", "success"));
+    copyText("sudo bash /boot/efi/pideck/sd_card_boot/pideck-firstboot.sh").then(ok => showToast(ok ? "Fedora用コマンドをコピーしました" : "コピーに失敗しました", ok ? "success" : "error"));
   }
   else if (act === "ctrl-app") controlApp(btn.dataset.app, btn.dataset.ctrl);
   else if (act === "confirm-remove") confirmRemoveApp(btn.dataset.app);
@@ -2248,8 +2349,9 @@ document.addEventListener("click", (ev) => {
   else if (act === "rescan-security") loadSecurityAudit(true);
   else if (act === "open-auth-config") openAuthConfigModal();
   else if (act === "lock-now") {
-    apiFetch("/api/auth/logout", { method: "POST", body: "{}" }).finally(() => {
+    apiFetch("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {}).finally(() => {
       document.getElementById("loginBackdrop").classList.add("open");
+      document.getElementById("loginPassword")?.focus();
       showToast("画面をロックしました", "info");
     });
   }
@@ -2293,6 +2395,7 @@ document.addEventListener("change", (ev) => {
 document.addEventListener("keydown", (ev) => {
   if (location.protocol === "file:") return;
   if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
+    if (document.getElementById("loginBackdrop").classList.contains("open")) return;
     ev.preventDefault();
     openSpotlight();
   } else if (ev.key === "Escape") {

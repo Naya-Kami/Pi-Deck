@@ -35,6 +35,7 @@ def _record_result(data_dir: Path, app: str, status: str, detail: str = "") -> N
         try:
             json.dump(results, stream, ensure_ascii=False)
             stream.close()
+            os.chmod(stream.name, 0o600)
             os.replace(stream.name, data_dir / "setup-results.json")
         finally:
             Path(stream.name).unlink(missing_ok=True)

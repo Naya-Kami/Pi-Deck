@@ -86,6 +86,8 @@ def check_files(root: Path = ROOT) -> tuple[list[dict], dict]:
 
 
 def available_image(engine: str, image: str) -> bool:
+    if engine not in ("docker", "podman"):
+        return False
     try:
         result = subprocess.run([engine, "image", "inspect", "--format", "{{.Architecture}}", image],
                                 capture_output=True, text=True, timeout=7)
@@ -109,7 +111,7 @@ def image_checks(engine: str, templates: list[dict], bundles: dict) -> list[dict
 
 
 def load_bundled_image(engine: str, app_id: str, image: str, root: Path = ROOT) -> None:
-    if available_image(engine, image):
+    if engine not in ("docker", "podman") or available_image(engine, image):
         return
     try:
         manifest = _read_manifest(root)

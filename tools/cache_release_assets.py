@@ -51,11 +51,15 @@ def fetch_packages(target: Path) -> None:
         if path.is_file() and checksum(path) == entry["sha256"]:
             return
         temp = path.with_suffix(".part")
-        with urlopen(entry["url"], timeout=60) as remote, temp.open("wb") as out:
-            shutil.copyfileobj(remote, out)
-        if checksum(temp) != entry["sha256"]:
-            raise ValueError(f"Checksum mismatch: {path.name}")
-        temp.replace(path)
+        try:
+            with urlopen(entry["url"], timeout=60) as remote, temp.open("wb") as out:
+                shutil.copyfileobj(remote, out)
+            if checksum(temp) != entry["sha256"]:
+                raise ValueError(f"Checksum mismatch: {path.name}")
+            temp.replace(path)
+        except Exception:
+            temp.unlink(missing_ok=True)
+            raise
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(fetch, records))

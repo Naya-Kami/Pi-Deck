@@ -5,7 +5,9 @@ Pure Python 3 standard library HTTP server & REST API (zero pip dependencies).
 """
 
 import argparse
+import base64
 import getpass
+import hashlib
 import http.cookies
 import json
 import shutil
@@ -13,6 +15,7 @@ import socket
 import sys
 import tempfile
 from contextlib import ExitStack
+import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
@@ -26,7 +29,7 @@ from catalog import get_app_template, get_catalog
 from metrics import collect_system_metrics
 from preinstall import install_initial_app, read_setup_results
 from readiness import DEFAULT_APPS, PROJECT_URL, report as readiness_report, verify_files
-from registry_lock import RegistryInUse, registry_writer
+from registry_lock import registry_writer
 from runtime import ContainerRuntime
 from site_page import PageChanged, page_fields, render_page, revision
 from verify_integrity import run_security_audit
@@ -35,10 +38,57 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_INDEX = BASE_DIR / "static" / "index.html"
 MAX_BODY_BYTES = 1 * 1024 * 1024  # 1 MB
 MAX_ZIP_BYTES = 25 * 1024 * 1024  # 25 MB
+_CSP_CACHE: Optional[tuple[int, int, str]] = None
+_CSP_LOCK = threading.Lock()
+
+
+def _build_csp(html_bytes: bytes) -> str:
+    text = html_bytes.decode("utf-8", errors="replace")
+    start = text.find("<script>")
+    end = text.rfind("</script>")
+    if start != -1 and end > start:
+        script_body = text[start + len("<script>") : end]
+        digest = base64.b64encode(hashlib.sha256(script_body.encode("utf-8")).digest()).decode("ascii")
+        script_src = f"'self' 'sha256-{digest}'"
+    else:
+        script_src = "'self'"
+    return (
+        f"default-src 'self'; script-src {script_src}; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; connect-src 'self'; font-src 'self'; "
+        "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
+    )
+
+
+def _cached_index_csp(path: Path, body: bytes) -> str:
+    global _CSP_CACHE
+    try:
+        st = path.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return _build_csp(body)
+    with _CSP_LOCK:
+        if _CSP_CACHE is not None and _CSP_CACHE[:2] == sig:
+            return _CSP_CACHE[2]
+    csp = _build_csp(body)
+    with _CSP_LOCK:
+        _CSP_CACHE = (sig[0], sig[1], csp)
+    return csp
+
+
+def _parse_app_subpath(path: str, suffix: str) -> Optional[str]:
+    prefix = "/api/apps/"
+    if not path.startswith(prefix):
+        return None
+    parts = path[len(prefix) :].strip("/").split("/")
+    if len(parts) != 2 or parts[1] != suffix:
+        return None
+    app_name = unquote(parts[0]).strip("/")
+    return app_name or None
 
 
 class PiDeckServer(ThreadingHTTPServer):
     allow_reuse_address = True
+    request_queue_size = 32
     daemon_threads = False
     registry_guard = None
 
@@ -51,13 +101,35 @@ class PiDeckServer(ThreadingHTTPServer):
         super().__init__(server_address, handler_cls)
         self.runtime = runtime
         self.auth = auth
-        self.auth.password_required = not ip_address(self.server_address[0]).is_loopback
+        self.is_loopback = ip_address(self.server_address[0]).is_loopback
+        self.auth.password_required = not self.is_loopback
         self.bind_host = bind_host
         self.bind_port = bind_port
+        self._conn_sem = threading.BoundedSemaphore(32)
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._conn_sem.release()
+
+    def process_request(self, request, client_address) -> None:
+        if not self._conn_sem.acquire(timeout=2.0):
+            self.close_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._conn_sem.release()
+            raise
 
 
 class PiDeckHandler(BaseHTTPRequestHandler):
     server: PiDeckServer
+
+    def setup(self) -> None:
+        super().setup()
+        self.connection.settimeout(15)
 
     def log_message(self, format: str, *args: Any) -> None:
         sys.stdout.write(f"[PiDeck] {self.address_string()} - {format % args}\n")
@@ -78,13 +150,52 @@ class PiDeckHandler(BaseHTTPRequestHandler):
     def _is_authenticated(self) -> bool:
         return self.server.auth.validate_session(self._get_session_token())
 
+    def _check_host_header(self) -> bool:
+        host = (self.headers.get("Host") or "").strip()
+        if not host:
+            return self.request_version != "HTTP/1.1"
+        if any(ch.isspace() or ch in "/\\@?" for ch in host) or any(ord(ch) < 32 for ch in host):
+            return False
+        if host.startswith("["):
+            end = host.find("]")
+            if end == -1:
+                return False
+            host_only = host[1:end]
+            rest = host[end + 1 :]
+            if rest and (not rest.startswith(":") or not rest[1:].isdigit()):
+                return False
+        else:
+            if ":" in host:
+                host_only, port_part = host.rsplit(":", 1)
+                if not port_part.isdigit():
+                    return False
+            else:
+                host_only = host
+        if self.server.is_loopback:
+            return host_only.lower() in ("127.0.0.1", "localhost", "::1")
+        return bool(host_only)
+
+    def _check_cross_site_fetch(self) -> bool:
+        sec_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sec_site and sec_site not in ("same-origin", "none"):
+            return False
+        return True
+
     def _check_csrf_origin(self) -> bool:
+        if not self._check_cross_site_fetch():
+            return False
         origin = self.headers.get("Origin")
-        host = self.headers.get("Host")
-        if not origin or not host:
-            return True
-        parsed_origin = urlparse(origin)
-        return parsed_origin.netloc == host
+        host = (self.headers.get("Host") or "").strip()
+        if origin is not None:
+            parsed_origin = urlparse(origin)
+            return bool(host) and parsed_origin.scheme in ("http", "https") and parsed_origin.netloc == host
+        referer = self.headers.get("Referer")
+        if referer is not None:
+            parsed_ref = urlparse(referer)
+            return bool(host) and parsed_ref.scheme in ("http", "https") and parsed_ref.netloc == host
+        if self.headers.get("Sec-Fetch-Mode") is not None:
+            return False
+        return True
 
     def _send_json(self, payload: Any, status: int = 200, extra_headers: Optional[Dict[str, str]] = None) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -94,6 +205,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "no-referrer")
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)
@@ -104,11 +216,14 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "UI file not found"}, status=404)
             return
         body = path.read_bytes()
+        csp = _cached_index_csp(path, body)
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", csp)
         self._write_body(body)
 
     def _write_body(self, body: bytes) -> None:
@@ -146,18 +261,54 @@ class PiDeckHandler(BaseHTTPRequestHandler):
         }, status=HTTPStatus.UNAUTHORIZED)
         return False
 
+    def _serve_data_backup(self) -> None:
+        runtime = self.server.runtime
+        with tempfile.TemporaryFile(dir=runtime.data_dir) as package:
+            write_backup(runtime, package)
+            size = package.tell()
+            package.seek(0)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/gzip")
+            self.send_header("Content-Disposition", 'attachment; filename="pideck-data.tar.gz"')
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            try:
+                shutil.copyfileobj(package, self.wfile)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+
     def do_HEAD(self) -> None:
+        if not self._check_host_header():
+            self.send_response(403)
+            self.end_headers()
+            return
         parsed = urlparse(self.path)
         if parsed.path in ("/", "/index.html", "/api/health"):
+            if parsed.path != "/api/health" and not STATIC_INDEX.exists():
+                self.send_response(404)
+                self.end_headers()
+                return
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8" if parsed.path != "/api/health" else "application/json; charset=utf-8")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Referrer-Policy", "no-referrer")
+            if parsed.path != "/api/health":
+                self.send_header("Content-Security-Policy", _cached_index_csp(STATIC_INDEX, STATIC_INDEX.read_bytes()))
             self.end_headers()
             return
         self.send_response(404)
         self.end_headers()
 
     def do_GET(self) -> None:
+        if not self._check_host_header():
+            self._send_json({"error": "不正な Host ヘッダです。"}, status=403)
+            return
+
         parsed = urlparse(self.path)
         path = parsed.path
 
@@ -165,12 +316,16 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             self._send_html(STATIC_INDEX)
             return
 
+        if not self._check_cross_site_fetch():
+            self._send_json({"error": "クロスサイトリクエストを拒否しました。"}, status=403)
+            return
+
         if path == "/api/health":
             self._send_json(
                 {
                     "ok": True,
                     "version": "1.8.1",
-                    "engine": self.server.runtime.engine,
+                    "engine": self.server.runtime._refresh_engine(),
                     "demo_mode": False,
                 }
             )
@@ -219,22 +374,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/backup/data":
-                runtime = self.server.runtime
-                with tempfile.TemporaryFile(dir=runtime.data_dir) as package:
-                    write_backup(runtime, package)
-                    size = package.tell()
-                    package.seek(0)
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/gzip")
-                    self.send_header("Content-Disposition", 'attachment; filename="pideck-data.tar.gz"')
-                    self.send_header("Content-Length", str(size))
-                    self.send_header("Cache-Control", "no-store")
-                    self.send_header("X-Content-Type-Options", "nosniff")
-                    self.end_headers()
-                    try:
-                        shutil.copyfileobj(package, self.wfile)
-                    except (BrokenPipeError, ConnectionResetError):
-                        pass
+                self._send_json({"error": "Method not allowed"}, status=405)
                 return
 
             if path == "/api/setup/readiness":
@@ -269,8 +409,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                 self._send_json(audit)
                 return
 
-            if path.startswith("/api/apps/") and path.endswith("/logs"):
-                app_name = unquote(path[len("/api/apps/") : -len("/logs")]).strip("/")
+            if (app_name := _parse_app_subpath(path, "logs")) is not None:
                 qs = parse_qs(parsed.query)
                 try:
                     tail = int(qs.get("tail", ["80"])[0])
@@ -280,8 +419,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                 self._send_json({"name": app_name, "lines": logs})
                 return
 
-            if path.startswith("/api/apps/") and path.endswith("/html"):
-                app_name = unquote(path[len("/api/apps/") : -len("/html")]).strip("/")
+            if (app_name := _parse_app_subpath(path, "html")) is not None:
                 content = self.server.runtime.get_site_html(app_name)
                 self._send_json({"name": app_name, "html": content, "page": page_fields(content),
                                  "revision": revision(content)})
@@ -296,12 +434,31 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, status=500)
 
     def do_POST(self) -> None:
+        if not self._check_host_header():
+            self._send_json({"error": "不正な Host ヘッダです。"}, status=403)
+            return
         if not self._check_csrf_origin():
             self._send_json({"error": "不正なオリジンからのリクエストを拒否しました。"}, status=403)
             return
 
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if path == "/api/backup/data":
+            if not self._require_auth():
+                return
+            try:
+                cl = int(self.headers.get("Content-Length", "0") or "0")
+                if cl < 0 or cl > MAX_BODY_BYTES:
+                    raise ValueError("リクエストサイズが大きすぎます。")
+                if cl > 0:
+                    self.rfile.read(cl)
+                self._serve_data_backup()
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, status=400)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=500)
+            return
 
         if path == "/api/backup/restore-data":
             if not self._require_auth():
@@ -326,10 +483,13 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc)}, status=400)
             except OSError as exc:
                 self._send_json({"error": str(exc)}, status=500)
+            except Exception as exc:
+                self._send_json({"error": str(exc)}, status=500)
             return
 
         # Binary ZIP site upload endpoints (zero multipart overhead)
-        if path == "/api/sites/deploy-zip" or (path.startswith("/api/apps/") and path.endswith("/upload-zip")):
+        upload_app = _parse_app_subpath(path, "upload-zip")
+        if path == "/api/sites/deploy-zip" or upload_app is not None:
             if not self._require_auth():
                 return
             try:
@@ -339,7 +499,10 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                     raise ValueError("ZIP ファイルが空です。")
                 if length > MAX_ZIP_BYTES:
                     raise ValueError("ZIP ファイルサイズが上限 (25MB) を超えています。")
+                self.connection.settimeout(60)
                 zip_bytes = self.rfile.read(length)
+                if len(zip_bytes) != length:
+                    raise ValueError("ZIP のアップロードが途中で終了しました。")
                 if path == "/api/sites/deploy-zip":
                     qs = parse_qs(parsed.query)
                     name = (qs.get("name", ["my-site"])[0] or "my-site").strip()
@@ -349,8 +512,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                     res = self.server.runtime.deploy_site_zip(name=name, zip_bytes=zip_bytes, port=port_val, display_name=disp)
                     self._send_json({"ok": True, **res}, status=201)
                 else:
-                    app_name = unquote(path[len("/api/apps/") : -len("/upload-zip")]).strip("/")
-                    res = self.server.runtime.update_site_zip(app_name=app_name, zip_bytes=zip_bytes)
+                    res = self.server.runtime.update_site_zip(app_name=upload_app, zip_bytes=zip_bytes)
                     self._send_json({"ok": True, **res})
             except KeyError as exc:
                 self._send_json({"error": str(exc)}, status=404)
@@ -375,8 +537,11 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                     extra_headers={"Retry-After": "60"},
                 )
                 return
-            password = str(body.get("password", ""))
-            if not self.server.auth.verify_password(password):
+            raw_password = body.get("password", "")
+            if not isinstance(raw_password, str):
+                self._send_json({"error": "パスワードを文字列で指定してください。"}, status=400)
+                return
+            if not self.server.auth.verify_password(raw_password):
                 if self.server.auth.setup_required:
                     self._send_json({"error": "Pi 本体で初回パスワードを設定してください。", "setup_required": True}, status=401)
                     return
@@ -402,8 +567,10 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             if path == "/api/auth/configure":
                 enable = bool(body.get("enabled", False))
                 if enable:
-                    password = str(body.get("password", ""))
-                    self.server.auth.set_password(password)
+                    raw_password = body.get("password", "")
+                    if not isinstance(raw_password, str):
+                        raise ValueError("パスワードは4文字以上の文字列で指定してください。")
+                    self.server.auth.set_password(raw_password)
                     token = self.server.auth.create_session()
                     cookie = f"pideck_session={token}; HttpOnly; SameSite=Strict; Path=/"
                     self._send_json({"ok": True, "enabled": True}, extra_headers={"Set-Cookie": cookie})
@@ -453,8 +620,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "app": installed}, status=201)
                 return
 
-            if path.startswith("/api/apps/") and path.endswith("/html"):
-                app_name = unquote(path[len("/api/apps/") : -len("/html")]).strip("/")
+            if (app_name := _parse_app_subpath(path, "html")) is not None:
                 page_title = None
                 if "page" in body:
                     if not isinstance(body.get("revision"), str):
@@ -462,14 +628,16 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                     source = render_page(body["page"])
                     page_title = body["page"]["title"]
                 else:
-                    source = str(body.get("html", ""))
+                    raw_html = body.get("html", "")
+                    if not isinstance(raw_html, str):
+                        raise ValueError("HTMLは文字列で指定してください。")
+                    source = raw_html
                 self.server.runtime.save_site_html(app_name, source, expected_revision=body.get("revision"),
                                                    page_title=page_title)
                 self._send_json({"ok": True, "name": app_name})
                 return
 
-            if path.startswith("/api/apps/") and path.endswith("/reconfigure"):
-                app_name = unquote(path[len("/api/apps/") : -len("/reconfigure")]).strip("/")
+            if (app_name := _parse_app_subpath(path, "reconfigure")) is not None:
                 updated = self.server.runtime.reconfigure_app(
                     app_name=app_name,
                     port=body.get("port"),
@@ -540,11 +708,13 @@ def main(default_host: str = "0.0.0.0") -> None:
         print("パスワードを設定しました。管理画面からログインできます。")
         return
 
+    if not (1 <= args.port <= 65535):
+        parser.error("ポート番号は 1〜65535 の範囲で指定してください。")
     if args.managed and not verify_files():
         raise SystemExit(1)
     try:
         srv = create_server(args.host, args.port, Path(args.data_dir))
-    except RegistryInUse as exc:
+    except RuntimeError as exc:
         parser.exit(1, f"{exc}\n")
     if srv.runtime.engine == "unavailable":
         print(f"[PiDeck] Docker / Podman を確認してください。導入手順 {PROJECT_URL}", flush=True)

@@ -28,6 +28,20 @@ from engine_fixture import command, isolated_engine
 
 class DeliveryTest(unittest.TestCase):
     @isolated_engine()
+    def test_unreadable_registry_is_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            registry = directory / "state.json"
+            for content in ('{"apps":{"existing":', '[]', '{"apps": []}'):
+                registry.write_text(content)
+                with self.assertRaisesRegex(RuntimeError, "state.json"):
+                    create_server("127.0.0.1", 0, directory)
+                self.assertEqual(registry.read_text(), content)
+            registry.write_text('{"apps": {}}')
+            with create_server("127.0.0.1", 0, directory) as repaired:
+                self.assertEqual(repaired.runtime.list_apps(), [])
+
+    @isolated_engine()
     def test_server_owns_registry_until_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
@@ -127,13 +141,13 @@ class DeliveryTest(unittest.TestCase):
             source = ContainerRuntime(Path(tmp) / "old")
             with patch.object(source, "_is_host_port_busy", side_effect=lambda p, proto: (p, proto) == (5353, "udp")):
                 app = source.install_app("adguard-home", "dns", None)
-                self.assertEqual([1053, 1053], [p["host"] for p in app["extra_ports"]])
+                self.assertEqual([5335, 5335], [p["host"] for p in app["extra_ports"]])
                 with self.assertRaisesRegex(ValueError, "5353"):
                     source.reconfigure_app("dns", dns_port=5353)
             updated = source.reconfigure_app("dns", dns_port=2053)
             self.assertEqual({(2053, "tcp"), (2053, "udp")},
                              {(p["host"], p["proto"]) for p in updated["extra_ports"]})
-            self.assertEqual([1053, 1053], [p["host"] for p in app["extra_ports"]])
+            self.assertEqual([5335, 5335], [p["host"] for p in app["extra_ports"]])
             target = ContainerRuntime(Path(tmp) / "new")
             settings = source.export_backup()
             self.assertEqual(["dns"], target.import_backup(settings)["imported"])

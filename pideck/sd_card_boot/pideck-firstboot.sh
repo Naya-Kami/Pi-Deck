@@ -25,6 +25,11 @@ fi
 INSTALL_DIR="/opt/pideck"
 DATA_DIR="/var/lib/pideck"
 PORT="${PIDECK_PORT:-8090}"
+if [[ ! "${PORT}" =~ ^[0-9]+$ ]] || (( 10#${PORT} < 1 || 10#${PORT} > 65535 )); then
+  echo "[PiDeck] ポート番号は 1〜65535 の整数で指定してください: ${PORT}" >&2
+  exit 1
+fi
+PORT="$((10#${PORT}))"
 PREINSTALL_APPS="${PIDECK_PREINSTALL_APPS-tailscale,nginx,uptime-kuma}"
 TS_HOSTNAME_VAL="${TS_HOSTNAME:-$(hostname -s)}"
 TS_AUTHKEY_VAL="${TS_AUTHKEY:-}"
@@ -122,32 +127,39 @@ if systemctl is-active --quiet pideck.service; then
   systemctl stop pideck.service
 fi
 mkdir -p "${INSTALL_DIR}" "${DATA_DIR}"
+chmod 0700 "${DATA_DIR}"
 if [[ "$(realpath "${SRC_DIR}")" != "${INSTALL_DIR}" ]]; then
   cp -a "${SRC_DIR}/." "${INSTALL_DIR}/"
 fi
+chown -R root:root "${INSTALL_DIR}"
+chmod -R go-w "${INSTALL_DIR}"
 
 if [[ -n "${PREINSTALL_APPS}" || -n "${PIDECK_PASS_VAL}" ]]; then
-  echo "[PiDeck] 初回設定を適用中..."
+  if [[ -n "${PREINSTALL_APPS}" ]]; then
+    echo "[PiDeck] 初期アプリ (${PREINSTALL_APPS}) を自動セットアップ中..."
+  else
+    echo "[PiDeck] 初回ログインパスワードを設定中..."
+  fi
+  TS_AUTHKEY="${TS_AUTHKEY_VAL}" \
+  PIDECK_PASSWORD="${PIDECK_PASS_VAL}" \
   python3 "${INSTALL_DIR}/preinstall.py" \
     --data-dir "${DATA_DIR}" \
     --apps "${PREINSTALL_APPS}" \
     --port "${PORT}" \
-    --ts-hostname "${TS_HOSTNAME_VAL}" \
-    --ts-authkey "${TS_AUTHKEY_VAL}" \
-    --initial-password "${PIDECK_PASS_VAL}"
+    --ts-hostname "${TS_HOSTNAME_VAL}"
 fi
 
 cat <<SVC > /etc/systemd/system/pideck.service
 [Unit]
 Description=PiDeck Raspberry Pi Home Server Manager
-After=network-online.target
+After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]
 Type=simple
 WorkingDirectory=${INSTALL_DIR}
 ExecStartPre=/bin/bash -c 'if test -f "${INSTALL_DIR}/check-release.sh"; then exec /bin/bash "${INSTALL_DIR}/check-release.sh"; else echo "check-release.sh が不足しています。 ${PROJECT_URL}" >&2; exit 1; fi'
-ExecStart=/usr/bin/python3 ${INSTALL_DIR}/server.py --host 0.0.0.0 --port ${PORT} --data-dir ${DATA_DIR}
+ExecStart=/usr/bin/python3 "${INSTALL_DIR}/server.py" --host 0.0.0.0 --port ${PORT} --data-dir "${DATA_DIR}"
 TimeoutStartSec=600
 Restart=on-failure
 RestartSec=3
@@ -159,4 +171,25 @@ SVC
 systemctl daemon-reload
 systemctl enable pideck.service
 systemctl restart pideck.service
-echo "[PiDeck] セットアップ完了。http://$(hostname).local:${PORT} でアクセスできます。(ログ: ${LOG_FILE})"
+
+USER_DATA_FILE="$(dirname "${SRC_DIR%/}")/user-data"
+if [[ "${SRC_DIR}" == /boot/* && -f "${USER_DATA_FILE}" ]]; then
+  python3 - "${USER_DATA_FILE}" <<'PYEOF'
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text(encoding="utf-8", errors="replace")
+if "#cloud-config" in text and "pideck-firstboot.sh" in text:
+    cleaned = re.sub(
+        r"(?m)^([ \t]*(?:export[ \t]+)?(?:TS_AUTHKEY|PIDECK_PASSWORD)=).*$",
+        r"\1''",
+        text,
+    )
+    if cleaned != text:
+        path.write_text(cleaned, encoding="utf-8")
+PYEOF
+fi
+
+echo "[PiDeck] セットアップ完了。http://$(hostname -s).local:${PORT} でアクセスできます。(ログ: ${LOG_FILE})"

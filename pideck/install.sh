@@ -8,6 +8,11 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PORT="${PIDECK_PORT:-8090}"
+if [[ ! "${PORT}" =~ ^[0-9]+$ ]] || (( 10#${PORT} < 1 || 10#${PORT} > 65535 )); then
+  echo "[PiDeck] ポート番号は 1〜65535 の整数で指定してください: ${PORT}" >&2
+  exit 1
+fi
+PORT="$((10#${PORT}))"
 DATA_DIR="${PIDECK_DATA_DIR:-$HOME/.pideck}"
 
 echo "=============================================="
@@ -64,6 +69,7 @@ fi
 
 echo "[4/4] 自動起動サービス (systemd --user) を登録中..."
 mkdir -p "${HOME}/.config/systemd/user" "${DATA_DIR}"
+chmod 0700 "${DATA_DIR}"
 cat <<EOF > "${HOME}/.config/systemd/user/pideck.service"
 [Unit]
 Description=PiDeck Raspberry Pi Server Manager
@@ -73,7 +79,7 @@ After=network-online.target
 Type=simple
 WorkingDirectory=${APP_DIR}
 ExecStartPre=/bin/bash "${APP_DIR}/check-release.sh"
-ExecStart=/usr/bin/python3 ${APP_DIR}/server.py --host 0.0.0.0 --port ${PORT} --data-dir ${DATA_DIR}
+ExecStart=/usr/bin/python3 "${APP_DIR}/server.py" --host 0.0.0.0 --port ${PORT} --data-dir "${DATA_DIR}"
 TimeoutStartSec=600
 Restart=on-failure
 RestartSec=3
@@ -85,6 +91,15 @@ EOF
 systemctl --user daemon-reload
 systemctl --user enable --now pideck.service
 loginctl enable-linger "${USER}" 2>/dev/null || true
+
+if [[ ! -f "${DATA_DIR}/auth.json" ]]; then
+  if [[ -t 0 ]]; then
+    echo "[PiDeck] 初回ログイン用のパスワードを設定します..."
+    python3 "${APP_DIR}/server.py" --init-password --data-dir "${DATA_DIR}" || true
+  else
+    echo "  初回パスワード設定: python3 \"${APP_DIR}/server.py\" --init-password --data-dir \"${DATA_DIR}\""
+  fi
+fi
 
 LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo ""

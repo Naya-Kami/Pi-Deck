@@ -1,12 +1,40 @@
 """Launch the dashboard from the distribution ZIP or its extracted directory."""
 
 import errno
+import os
+import shutil
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
 PROJECT = "https://github.com/Naya-Kami/Pi-Deck"
+
+
+def _safe_extract_pideck(package: ZipFile, dest_dir: Path) -> None:
+    root = dest_dir.resolve()
+    os.chmod(root, 0o700)
+    for entry in package.infolist():
+        if "\\" in entry.filename:
+            raise BadZipFile("Unsafe path separator in ZIP entry")
+        rel = PurePosixPath(entry.filename)
+        if rel.is_absolute() or ".." in rel.parts:
+            raise BadZipFile("Path traversal detected in ZIP entry")
+        if not rel.parts or rel.parts[0] != "pideck":
+            continue
+        if ((entry.external_attr >> 16) & 0o170000) == 0o120000:
+            raise BadZipFile("Symbolic link entry rejected")
+        target = (root / Path(*rel.parts)).resolve()
+        if target != root and not target.is_relative_to(root):
+            raise BadZipFile("Resolved path escapes destination")
+        if entry.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with package.open(entry, "r") as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            mode = (entry.external_attr >> 16) & 0o755
+            os.chmod(target, 0o755 if (mode & 0o100) else 0o644)
 
 
 def launch(app_dir: Path) -> None:
@@ -38,9 +66,7 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory(prefix="pideck-") as tmp:
             try:
                 with ZipFile(bundle) as package:
-                    for entry in package.infolist():
-                        if entry.filename.startswith("pideck/"):
-                            package.extract(entry, tmp)
+                    _safe_extract_pideck(package, Path(tmp))
             except BadZipFile:
                 sys.exit(f"配布 ZIP を読み取れません。ZIP の再取得先 {PROJECT}")
             launch(Path(tmp) / "pideck")

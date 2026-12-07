@@ -70,9 +70,12 @@ class Launcher:
             return
         try:
             state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "pideck"
-            state.mkdir(parents=True, exist_ok=True)
+            state.mkdir(parents=True, mode=0o700, exist_ok=True)
             self.log_path = state / "startup.log"
+            if self.log_path.is_symlink():
+                raise OSError("startup.log にシンボリックリンクは使用できません。")
             with self.log_path.open("w", encoding="utf-8") as log:
+                os.chmod(self.log_path, 0o600)
                 self.server = subprocess.Popen(
                     [sys.executable, "-u", str(SERVER), "--host", "127.0.0.1", "--port", str(PORT)],
                     stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
@@ -116,6 +119,14 @@ class Launcher:
     def close(self):
         if self.server and self.server.poll() is None:
             self.server.send_signal(signal.SIGINT)
+            try:
+                self.server.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.server.terminate()
+                try:
+                    self.server.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self.server.kill()
         self.window.destroy()
 
 
