@@ -80,6 +80,9 @@ class PublishedSiteTest(unittest.TestCase):
                 self.assertFalse((web / ".env").exists())
                 kept, = (Path(tmp) / "site-quarantine").glob("*/.env")
                 self.assertEqual(kept.read_text(), "legacy placeholder")
+                with self.assertRaisesRegex(ValueError, "秘密鍵"):
+                    runtime.save_site_html(name, "test page with -----BEGIN PRIVATE KEY-----")
+                self.assertEqual(read_page(url), b"before")
                 runtime.save_site_html(name, "edited original")
                 with self.assertRaisesRegex(ValueError, "index.html"):
                     runtime.update_site_zip(name, archive({"site.css": b"body {}"}))

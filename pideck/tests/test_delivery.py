@@ -3,6 +3,7 @@
 import io
 import hashlib
 import json
+import os
 import subprocess
 import shutil
 import sys
@@ -15,7 +16,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from backup import restore_backup, write_backup
-from auth import AuthManager
+from auth import AuthConfigError, AuthManager, HASH_ITERATIONS
 from preinstall import install_initial_app, read_setup_results
 from readiness import OFFLINE_URL, STANDARD_URL, check_files
 from registry_lock import RegistryInUse
@@ -27,6 +28,89 @@ from engine_fixture import command, isolated_engine
 
 
 class DeliveryTest(unittest.TestCase):
+    @isolated_engine()
+    def test_invalid_auth_stops_startup_and_live_sessions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "auth.json"
+            for content in ('{', '{}', '{"enabled": "false"}', '{"enabled": true}', '{"enabled": false, "salt":"old"}'):
+                config.write_text(content)
+                with self.assertRaises(AuthConfigError):
+                    create_server("127.0.0.1", 0, root)
+                self.assertEqual(config.read_text(), content)
+            config.unlink()
+            if os.name == "posix":
+                config.symlink_to(root / "missing")
+                with self.assertRaises(AuthConfigError):
+                    AuthManager(config)
+                config.unlink()
+                os.mkfifo(config)
+                with self.assertRaises(AuthConfigError):
+                    AuthManager(config)
+                config.unlink()
+            with create_server("127.0.0.1", 0, root) as server:
+                auth = server.auth
+                self.assertTrue(auth.validate_session(None))
+                separate = AuthManager(config)
+                separate.set_password("first test passphrase")
+                self.assertFalse(auth.validate_session(None))
+                token = auth.login("first test passphrase", "local")
+                self.assertTrue(auth.validate_session(token))
+                previous = config.read_bytes()
+                config.write_text("{")
+                with self.assertRaises(AuthConfigError):
+                    auth.validate_session(token)
+                config.write_bytes(previous)
+                self.assertFalse(auth.validate_session(token))
+                config.unlink()
+                with self.assertRaises(AuthConfigError):
+                    auth.validate_session(None)
+            with self.assertRaises(AuthConfigError):
+                create_server("127.0.0.1", 0, root)
+            local = AuthManager(config, local_initialization=True)
+            local.set_password("local recovery phrase")
+            self.assertFalse(AuthManager(config).validate_session(None))
+
+    def test_legacy_password_migration_and_rotation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "auth.json"
+            salt = bytes(range(16))
+            digest = hashlib.pbkdf2_hmac("sha256", b"old1", salt, 200000).hex()
+            config.write_text(json.dumps({"enabled": True, "salt": salt.hex(), "password_hash": digest}))
+            auth = AuthManager(config)
+            self.assertIsNone(auth.login("wrong", "local"))
+            self.assertNotIn("iterations", json.loads(config.read_text()))
+            token = auth.login("old1", "local")
+            self.assertTrue(auth.validate_session(token))
+            self.assertEqual(HASH_ITERATIONS, json.loads(config.read_text())["iterations"])
+            with self.assertRaises(ValueError):
+                auth.configure(False, "wrong", "", "local")
+            with self.assertRaises(ValueError):
+                auth.configure(True, "old1", "short", "local")
+            new = auth.configure(True, "old1", "replacement passphrase", "local")
+            self.assertFalse(auth.validate_session(token))
+            self.assertTrue(auth.validate_session(new))
+
+    @isolated_engine()
+    def test_settings_only_backup_and_commands_hide_unknown_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = ContainerRuntime(Path(tmp) / "source")
+            value = "test-credential-placeholder"
+            raw_env = {"DATABASE_URL": "postgresql://user:" + value + "@db/app", "SERVICE_CONFIG": value}
+            app = source.install_app(None, "custom", "example/app", env=raw_env)
+            for response in (app, source.list_apps(), source.export_backup()):
+                self.assertNotIn(value, json.dumps(response))
+            source.reconfigure_app("custom", env=app["env"])
+            self.assertEqual(raw_env, source._state["apps"]["custom"]["env"])
+            target = ContainerRuntime(Path(tmp) / "target")
+            self.assertEqual(["custom"], target.import_backup(source.export_backup())["imported"])
+            self.assertEqual(dict.fromkeys(raw_env, ""), target._state["apps"]["custom"]["env"])
+            ts = source.install_app("tailscale", "vpn", None, env={"TS_EXTRA_ARGS": "--login-server=" + value},
+                                    tailscale_exit_node=True)
+            self.assertNotIn(value, json.dumps(ts))
+            self.assertEqual(["vpn"], target.import_backup(source.export_backup())["imported"])
+            self.assertTrue(next(a for a in target.list_apps() if a["name"] == "vpn")["tailscale_exit_node"])
+
     @isolated_engine()
     def test_unreadable_registry_is_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -163,8 +247,8 @@ class DeliveryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(__file__).resolve().parents[1] / "preinstall.py"
             subprocess.run([sys.executable, str(script), "--data-dir", tmp, "--apps", "",
-                            "--initial-password", "first-login"], check=True, capture_output=True)
-            self.assertTrue(AuthManager(Path(tmp) / "auth.json").verify_password("first-login"))
+                            "--initial-password", "first-login-for-test"], check=True, capture_output=True)
+            self.assertTrue(AuthManager(Path(tmp) / "auth.json").verify_password("first-login-for-test"))
             self.assertEqual({}, read_setup_results(Path(tmp)))
 
     @isolated_engine()

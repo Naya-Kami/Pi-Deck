@@ -44,6 +44,31 @@ SAFE_ACCENT_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 EXIT_NODE_FLAGS = ("--advertise-exit-node", "-advertise-exit-node")
 
 
+MASKED_ENV = "••••••••"
+# Only known template settings with a constrained value may leave the runtime.
+_PUBLIC_ENV = {
+    "tailscale": {
+        "TS_HOSTNAME": r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?",
+        "TS_STATE_DIR": r"/var/lib/tailscale",
+        "TS_AUTH_ONCE": r"(?i:true|false|0|1|t|f)",
+        "TS_USERSPACE": r"(?i:true|false|0|1|t|f)",
+        "TS_EXTRA_ARGS": r"--(?:accept-dns|advertise-exit-node)=(?:true|false)(?: --(?:accept-dns|advertise-exit-node)=(?:true|false))*",
+    },
+    "wg-easy": {
+        "WG_HOST": r"[a-zA-Z0-9.-]{1,253}",
+        "INIT_ENABLED": r"true|false",
+    },
+}
+
+
+def _public_env(template_id, env):
+    rules = _PUBLIC_ENV.get(template_id, {})
+    return {
+        key: value if not value or (key in rules and re.fullmatch(rules[key], value)) else MASKED_ENV
+        for key, value in env.items()
+    }
+
+
 def _append_log(rec: Dict[str, Any], message: str, limit: int = 50) -> None:
     logs = rec.setdefault("logs", [])
     logs.append(message)
@@ -238,6 +263,8 @@ def _read_site_file(path: Path) -> Optional[str]:
 
 def _write_site_file(path: Path, text: str) -> None:
     """Atomically replace path via an unpredictable O_EXCL temp file (never follows symlinks)."""
+    if contains_private_key(io.BytesIO(text.encode("utf-8"))):
+        raise ValueError("秘密鍵を含むページは公開できません。")
     parent = path.parent
     if parent.is_symlink():
         raise ValueError("公開ディレクトリにはシンボリックリンクを使用できません。")
@@ -512,28 +539,6 @@ class ContainerRuntime:
             except OSError:
                 pass
 
-    def _format_masked_command(self, rec: Dict[str, Any]) -> str:
-        engine_name = self.engine
-        args = self._build_run_args(rec)
-        masked: List[str] = []
-        skip_mask = False
-        for a in args:
-            if skip_mask:
-                if "=" in a:
-                    k, v = a.split("=", 1)
-                    if any(s in k.upper() for s in ("KEY", "PASS", "SECRET", "TOKEN")) and v:
-                        masked.append(f"{k}=***")
-                    else:
-                        masked.append(a)
-                else:
-                    masked.append(a)
-                skip_mask = False
-            else:
-                masked.append(a)
-                if a == "-e":
-                    skip_mask = True
-        return " ".join(shlex.quote(x) for x in [engine_name, *masked])
-
     def _live_container_status(self, container_name: str) -> str:
         if self.engine == "unavailable":
             return "unknown"
@@ -551,19 +556,13 @@ class ContainerRuntime:
         out = dict(rec)
         out.pop("logs", None)
         out["trusted"] = is_trusted_image(out.get("image", ""))
-        out["run_command"] = self._format_masked_command(rec)
+        out["env"] = _public_env(rec.get("template_id"), rec.get("env", {}))
+        out["run_command"] = shlex.join([self.engine, *self._build_run_args(out)])
         out["editable_html"] = bool(rec.get("editable_web_sub"))
         accent = str(out.get("accent", "#007AFF"))
         out["accent"] = accent if SAFE_ACCENT_RE.match(accent) else "#007AFF"
         if rec.get("template_id") == "tailscale":
             out["tailscale_exit_node"] = _advertises_exit_node(rec.get("env", {}))
-        masked_env = {}
-        for k, v in out.get("env", {}).items():
-            if any(s in k.upper() for s in ("KEY", "PASS", "SECRET", "TOKEN")) and v:
-                masked_env[k] = "••••••••"
-            else:
-                masked_env[k] = v
-        out["env"] = masked_env
         return out
 
     def list_apps(self) -> List[Dict[str, Any]]:
@@ -820,7 +819,7 @@ class ContainerRuntime:
                 validated_env = validate_env_map(env)
                 for k, sv in validated_env.items():
                     # Preserve masked secrets if the UI sent back placeholder dots
-                    if sv == "••••••••":
+                    if sv == MASKED_ENV:
                         continue
                     new_env[k] = sv
 
@@ -1215,11 +1214,13 @@ class ContainerRuntime:
         return items
 
     def export_backup(self) -> Dict[str, Any]:
+        fields = ("name", "display_name", "template_id", "image", "port", "container_port", "extra_ports",
+                  "category", "status", "env", "tailscale_exit_node")
         with self._lock:
             return {
                 "format": "pideck-backup-v1",
                 "exported_at": int(time.time()),
-                "apps": self.list_apps(),
+                "apps": [{key: app[key] for key in fields if key in app} for app in self.list_apps()],
             }
 
     def install_from_backup(self, item: Dict[str, Any], *, full: bool = False) -> Dict[str, Any]:
@@ -1230,9 +1231,8 @@ class ContainerRuntime:
         if raw_env is not None and not isinstance(raw_env, dict):
             raise ValueError("バックアップの環境変数設定が不正です。")
         env = {
-            str(k): str(v)
+            str(k): "" if not full and v == MASKED_ENV else str(v)
             for k, v in (raw_env or {}).items()
-            if full or str(v) != "••••••••"
         }
         dns_port = None
         if tpl_id == "adguard-home":
@@ -1249,6 +1249,8 @@ class ContainerRuntime:
             category=item.get("category", "custom"),
             display_name=item.get("display_name"),
             dns_port=dns_port,
+            tailscale_exit_node=(item.get("tailscale_exit_node") if not full and tpl_id == "tailscale"
+                                 and (raw_env or {}).get("TS_EXTRA_ARGS") == MASKED_ENV else None),
             start=item["start"] if full else item.get("status", "running") == "running",
         )
 

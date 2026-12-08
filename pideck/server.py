@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
-from auth import AuthManager
+from auth import AuthConfigError, AuthManager, LoginRateLimited
 from backup import restore_backup, write_backup
 from dashboard_tls import dashboard_tls
 from catalog import get_app_template, get_catalog
@@ -140,6 +140,13 @@ class PiDeckServer(ThreadingHTTPServer):
 
 class PiDeckHandler(BaseHTTPRequestHandler):
     server: PiDeckServer
+
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except AuthConfigError:
+            self.close_connection = True
+            self._send_json({"error": "認証設定を読み込めません。Pi 本体で auth.json を確認してください。"}, status=503)
 
     def setup(self) -> None:
         super().setup()
@@ -538,26 +545,25 @@ class PiDeckHandler(BaseHTTPRequestHandler):
 
         if path == "/api/auth/login":
             client_ip = self.client_address[0] if self.client_address else "unknown"
-            if self.server.auth.is_rate_limited(client_ip):
+            raw_password = body.get("password", "")
+            if not isinstance(raw_password, str):
+                self._send_json({"error": "パスワードを文字列で指定してください。"}, status=400)
+                return
+            try:
+                token = self.server.auth.login(raw_password, client_ip)
+            except LoginRateLimited:
                 self._send_json(
                     {"error": "ログイン失敗が多すぎます。1分後に再試行してください。"},
                     status=HTTPStatus.TOO_MANY_REQUESTS,
                     extra_headers={"Retry-After": "60"},
                 )
                 return
-            raw_password = body.get("password", "")
-            if not isinstance(raw_password, str):
-                self._send_json({"error": "パスワードを文字列で指定してください。"}, status=400)
-                return
-            if not self.server.auth.verify_password(raw_password):
+            if token is None:
                 if self.server.auth.setup_required:
                     self._send_json({"error": "Pi 本体で初回パスワードを設定してください。", "setup_required": True}, status=401)
                     return
-                self.server.auth.record_failed_login(client_ip)
                 self._send_json({"error": "パスワードが正しくありません。"}, status=401)
                 return
-            self.server.auth.clear_failed_logins(client_ip)
-            token = self.server.auth.create_session()
             self._send_json({"ok": True, "token": token})
             return
 
@@ -571,17 +577,20 @@ class PiDeckHandler(BaseHTTPRequestHandler):
 
         try:
             if path == "/api/auth/configure":
-                enable = bool(body.get("enabled", False))
-                if enable:
-                    raw_password = body.get("password", "")
-                    if not isinstance(raw_password, str):
-                        raise ValueError("パスワードは4文字以上の文字列で指定してください。")
-                    self.server.auth.set_password(raw_password)
-                    token = self.server.auth.create_session()
-                    self._send_json({"ok": True, "enabled": True, "token": token})
-                else:
-                    self.server.auth.disable()
-                    self._send_json({"ok": True, "enabled": False})
+                enable = body.get("enabled")
+                if not isinstance(enable, bool):
+                    raise ValueError("enabled に true または false を指定してください。")
+                try:
+                    token = self.server.auth.configure(enable, body.get("current_password", ""), body.get("password", ""),
+                                                       self.client_address[0])
+                except LoginRateLimited:
+                    self._send_json({"error": "1分後に再試行してください。"}, status=429,
+                                    extra_headers={"Retry-After": "60"})
+                    return
+                result = {"ok": True, "enabled": enable}
+                if token:
+                    result["token"] = token
+                self._send_json(result)
                 return
 
             if path == "/api/backup/import":
@@ -706,11 +715,14 @@ def main(default_host: str = "0.0.0.0") -> None:
     args = parser.parse_args()
 
     if args.init_password:
-        auth = AuthManager(Path(args.data_dir) / "auth.json")
+        try:
+            auth = AuthManager(Path(args.data_dir) / "auth.json", local_initialization=True)
+        except AuthConfigError as exc:
+            parser.exit(1, f"{exc}\n")
         if auth.enabled:
             print("PiDeck のパスワードは設定済みです。")
             return
-        password = getpass.getpass("初回パスワード（4文字以上）: ")
+        password = getpass.getpass("初回パスワード（15文字以上）: ")
         if password != getpass.getpass("確認のため、もう一度入力してください: "):
             parser.error("パスワードが一致しません。")
         try:

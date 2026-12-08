@@ -99,6 +99,12 @@ def check_lan_first_login() -> None:
                 assert status == 400
                 status, _ = req_json(make_opener(certificate), base, "/api/apps")
                 assert status == 401
+                config = directory / "auth.json"
+                good = config.read_bytes()
+                config.write_text("{")
+                assert req_json(client, base, "/api/apps")[0] == 503
+                config.write_bytes(good)
+                assert req_json(client, base, "/api/apps")[0] == 401
             finally:
                 srv.shutdown()
                 thread.join()
@@ -256,7 +262,7 @@ def run_e2e() -> None:
             assert st == 200 and "caddy" in imp["imported"]
 
             print("[9/12] Testing Auth Lock, Brute-Force Rate Limit (429) & Login...")
-            st, cfg = req_json(opener, base, "/api/auth/configure", method="POST", payload={"enabled": True, "password": "rpi-secret-2026"})
+            st, cfg = req_json(opener, base, "/api/auth/configure", method="POST", payload={"enabled": True, "password": "rpi-test-secret-2026"})
             assert st == 200 and cfg["enabled"] is True
 
             anon = make_opener()
@@ -271,7 +277,7 @@ def run_e2e() -> None:
 
             # Clear rate limit via auth manager for final valid login check
             srv.auth.clear_failed_logins("127.0.0.1")
-            st, _ = req_json(anon, base, "/api/auth/login", method="POST", payload={"password": "rpi-secret-2026"})
+            st, _ = req_json(anon, base, "/api/auth/login", method="POST", payload={"password": "rpi-test-secret-2026"})
             assert st == 200
             st, sec = req_json(anon, base, "/api/security/audit")
             assert st == 200 and sec["passed"] is True and sec["auth_enabled"] is True

@@ -91,8 +91,15 @@ if exist "%TARGET%user-data" (
 set "TSKEY="
 set "UIPASS="
 set /p TSKEY="Tailscale Auth Key (例 tskey-auth-... / 空欄でEnter可): "
-set /p UIPASS="ブラウザログイン用パスワード (4文字以上 / 空欄なら後から設定): "
+set /p UIPASS="ブラウザログイン用パスワード (15文字以上 / 空欄なら後から設定): "
 
+if defined UIPASS (
+  powershell -NoProfile -Command "if (([Text.Encoding]::UTF32.GetByteCount($env:UIPASS) / 4) -lt 15) { exit 1 }"
+  if errorlevel 1 (
+    echo パスワードは15文字以上にしてください。
+    exit /b 1
+  )
+)
 echo [3/3] 初回起動自動セットアップ設定 (user-data / meta-data) を配置中...
 if not exist "%TARGET%meta-data" copy "%APP_SRC%sd_card_boot\meta-data" "%TARGET%meta-data" >nul
 powershell -NoProfile -Command "$sq = [string][char]39; $dq = [string][char]34; $q = { param($v) $sq + ([string]$v).Replace($sq, ($sq + '\' + $sq + $sq)) + $sq }; $lines = @('#cloud-config', 'hostname: pideck', 'manage_etc_hosts: true', 'runcmd:', '  - |', '    set -eu', ('    export PIDECK_PORT=8090'), ('    export PIDECK_PREINSTALL_APPS=' + $dq + 'tailscale,nginx,uptime-kuma' + $dq), ('    export TS_HOSTNAME=' + $dq + 'pideck' + $dq), ('    export TS_AUTHKEY=' + (& $q $env:TSKEY)), ('    export PIDECK_PASSWORD=' + (& $q $env:UIPASS)), '    for candidate in /boot/firmware/pideck /boot/pideck /boot/efi/pideck; do', ('      if [ -f ' + $dq + '${candidate}/sd_card_boot/pideck-firstboot.sh' + $dq + ' ]; then'), ('        bash ' + $dq + '${candidate}/sd_card_boot/pideck-firstboot.sh' + $dq + ' ' + $dq + '${candidate}' + $dq), '        exit 0', '      fi', '    done', ('    echo ' + $sq + 'PiDeck の配布ファイルが見つかりません。 https://github.com/Naya-Kami/Pi-Deck' + $sq + ' >&2'), '    exit 1'); $out = Join-Path $env:TARGET 'user-data'; [System.IO.File]::WriteAllText($out, (($lines -join [char]10) + [char]10), (New-Object System.Text.UTF8Encoding($false)))"

@@ -779,7 +779,7 @@
             <div class="field"><label>Wi-Fi SSID（任意・有線LANなら空欄）</label><input class="input" id="sdWifiSsid" placeholder="例: MyHomeWiFi" /></div>
             <div class="field"><label>Wi-Fi パスワード（任意）</label><input class="input" id="sdWifiPass" type="password" placeholder="Wi-Fiパスワード" /></div>
             <div class="field"><label>Tailscale Auth Key（任意）</label><input class="input" id="sdTsAuthKey" type="password" placeholder="tskey-auth-..." /></div>
-            <div class="field"><label>ブラウザ初回ログイン用パスワード（4文字以上）</label><input class="input" id="sdUiPass" type="password" placeholder="空欄の場合は Pi 本体で設定" /></div>
+            <div class="field"><label>ブラウザ初回ログイン用パスワード（15文字以上）</label><input class="input" id="sdUiPass" type="password" placeholder="空欄の場合は Pi 本体で設定" /></div>
           </div>
           <div class="field" style="margin-top:4px;">
             <label>初回起動時に最初から自動導入するアプリ</label>
@@ -1468,7 +1468,7 @@ function openInstallModal(tplId) {
   const envFields = Object.entries(tpl.env || {}).map(([k, v]) => `
     <div class="field">
       <label>${escapeHtml(k)} <span style="font-weight:400;color:var(--text-tertiary);">${escapeHtml((tpl.env_hints && tpl.env_hints[k]) || "")}</span></label>
-      <input class="input" data-env-key="${escapeHtml(k)}" value="${escapeHtml(v)}" placeholder="${escapeHtml(k)}" />
+      <input class="input" type="${k === "TS_AUTHKEY" ? "password" : "text"}" autocomplete="off" data-env-key="${escapeHtml(k)}" value="${escapeHtml(v)}" placeholder="${escapeHtml(k)}" />
     </div>`).join("");
 
   const firstPage = tplId === "nginx" && !STATE.apps.length;
@@ -1787,7 +1787,7 @@ function openReconfigureModal(name) {
   const envHtml = envEntries.map(([k, v]) => `
     <div class="field">
       <label>${escapeHtml(k)}</label>
-      <input class="input" data-reconf-env="${escapeHtml(k)}" value="${escapeHtml(v)}" />
+      <input class="input" type="${v === "••••••••" ? "password" : "text"}" autocomplete="off" data-reconf-env="${escapeHtml(k)}" value="${escapeHtml(v)}" />
     </div>`).join("");
   openModal(`サービス設定を変更: ${app.display_name || app.name}`, `
     <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">表示名はすぐに反映されます。ポートや環境変数を変更すると、データを保持したままコンテナを再作成します。</p>
@@ -2038,8 +2038,8 @@ function downloadCustomUserData() {
     showToast("入力値に改行を含めることはできません。", "error");
     return;
   }
-  if (uiPass && uiPass.length < 4) {
-    showToast("初回ログイン用パスワードは4文字以上にしてください。", "error");
+  if (uiPass && Array.from(uiPass).length < 15) {
+    showToast("初回ログイン用パスワードは15文字以上にしてください。", "error");
     return;
   }
   const apps = Array.from(document.querySelectorAll(".sd-pre-app:checked")).map(el => el.value).join(",");
@@ -2082,7 +2082,7 @@ function openCommandModal(name) {
   const cmd = app.run_command || "(コマンド情報なし)";
   const fw = app.port ? `sudo firewall-cmd --add-port=${app.port}/tcp --permanent && sudo firewall-cmd --reload` : "# ポート開放不要";
   openModal(`実行コマンド確認: ${name}`, `
-    <p style="margin:0 0 10px;font-size:13px;color:var(--text-secondary);">PiDeckが実際に実行する透明性の高いコンテナ起動コマンドです（機密キーはマスク済み）。</p>
+    <p style="margin:0 0 10px;font-size:13px;color:var(--text-secondary);">PiDeckが実際に実行する透明性の高いコンテナ起動コマンドです（非公開の環境変数はマスク済み）。</p>
     <div class="terminal" id="cmdPreviewBox">${escapeHtml(cmd)}</div>
     <p style="margin:14px 0 6px;font-size:12.5px;color:var(--text-secondary);">Fedora (firewalld) でLAN公開する場合のポート許可コマンド:</p>
     <div class="terminal">${escapeHtml(fw)}</div>
@@ -2096,11 +2096,12 @@ function openCommandModal(name) {
 function openAuthConfigModal() {
   openModal("ダッシュボードのロック設定", `
     <p style="margin:0 0 14px;font-size:13px;color:var(--text-secondary);">パスワードを設定すると、PBKDF2-HMAC-SHA256で安全にハッシュ化して保存されます。</p>
-    <div class="field"><label>新しいパスワード（4文字以上）</label><input class="input" id="newAuthPass" type="password" placeholder="4文字以上のパスワード" /></div>
+    ${STATE.authEnabled ? '<div class="field"><label for="currentAuthPass">現在のパスワード</label><input class="input" id="currentAuthPass" type="password" autocomplete="current-password" /></div>' : ""}
+    <div class="field"><label>新しいパスワード（15文字以上）</label><input class="input" id="newAuthPass" type="password" autocomplete="new-password" placeholder="15文字以上のパスワード" /></div>
     <div class="modal-actions">
       ${STATE.authEnabled && !STATE.system?.server?.password_required ? `<button class="btn btn-danger" data-action="save-auth" data-enable="0">ロックを解除</button>` : ""}
       <button class="btn btn-soft" data-action="close-modal">キャンセル</button>
-      <button class="btn btn-primary" data-action="save-auth" data-enable="1">ロックを有効化</button>
+      <button class="btn btn-primary" data-action="save-auth" data-enable="1">${STATE.authEnabled ? "パスワードを変更" : "ロックを有効化"}</button>
     </div>
   `);
 }
@@ -2108,11 +2109,11 @@ function openAuthConfigModal() {
 async function saveAuthConfig(enabled) {
   const password = enabled ? document.getElementById("newAuthPass").value : "";
   try {
-    const result = await apiFetch("/api/auth/configure", { method: "POST", body: JSON.stringify({ enabled, password }) });
+    const result = await apiFetch("/api/auth/configure", { method: "POST", body: JSON.stringify({ enabled, password, current_password: document.getElementById("currentAuthPass")?.value || "" }) });
     closeModal();
     if (enabled) sessionStorage.setItem("pideck-session", result.token);
     else sessionStorage.removeItem("pideck-session");
-    showToast(enabled ? "ダッシュボードをロックしました" : "ロックを無効にしました", "success");
+    showToast(enabled ? "管理パスワードを設定しました" : "ロックを無効にしました", "success");
     await refreshAll(false);
   } catch (err) { showToast(err.message, "error"); }
 }

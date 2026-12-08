@@ -352,7 +352,7 @@ class BugfixRegressionTest(unittest.TestCase):
         # 2. Password-only setup (empty PIDECK_PREINSTALL_APPS) configures auth.json
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp)
-            with patch.object(sys, "argv", ["preinstall.py", "--data-dir", tmp, "--apps", "", "--initial-password", "pw-1234"]):
+            with patch.object(sys, "argv", ["preinstall.py", "--data-dir", tmp, "--apps", "", "--initial-password", "test-first-password"]):
                 preinstall_main()
             auth_cfg = json.loads((data_dir / "auth.json").read_text(encoding="utf-8"))
             self.assertTrue(auth_cfg["enabled"])

@@ -105,6 +105,15 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8090)
     args = parser.parse_args()
 
+    if args.initial_password:
+        am = AuthManager(Path(args.data_dir) / "auth.json")
+        if not am.enabled:
+            try:
+                am.set_password(args.initial_password)
+            except ValueError as exc:
+                parser.error(str(exc))
+            print("[PiDeck Preinstall] Initial browser password lock enabled.")
+
     app_list = [x.strip() for x in args.apps.split(",") if x.strip()]
     res = run_preinstall(
         data_dir=Path(args.data_dir),
@@ -113,11 +122,6 @@ def main() -> None:
         ts_hostname=args.ts_hostname.strip(),
         port=args.port,
     )
-    if len(args.initial_password) >= 4:
-        am = AuthManager(Path(args.data_dir) / "auth.json")
-        if not am.enabled:
-            am.set_password(args.initial_password)
-            print("[PiDeck Preinstall] Initial browser password lock enabled.")
     print(f"[PiDeck Preinstall] installed={res['installed']} skipped={res['skipped']}")
 
 
