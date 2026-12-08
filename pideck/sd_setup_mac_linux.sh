@@ -34,6 +34,7 @@ if [[ ! -f "${APP_SRC}/check-release.sh" ]]; then
   exit 1
 fi
 bash "${APP_SRC}/check-release.sh"
+python3 "${APP_SRC}/readiness.py" --check-copy-space "${TARGET}"
 echo "  -> OK"
 
 echo "[2/3] PiDeck 本体を ${TARGET}/pideck へコピー中..."
@@ -72,4 +73,4 @@ runcmd:
 UD
 
 sync 2>/dev/null || true
-echo "完了しました！SDカードを安全に取り外して Raspberry Pi を起動し、インストール後に http://pideck.local:8090 を開いてください。"
+echo "完了しました！SDカードを安全に取り外して Raspberry Pi を起動し、インストール後に https://pideck.local:8090 を開いてください。"

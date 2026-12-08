@@ -189,7 +189,7 @@ APP_CATALOG: List[Dict[str, Any]] = [
         "cap_add": [],
         "network_mode": "bridge",
         "arm64_verified": True,
-        "notes": "初期セットアップ画面はポート3000で開きます。systemd-resolvedやAvahi (mDNS)・Rootless制限との衝突を避けるため既定DNSポートは5335です。",
+        "notes": "初期セットアップ画面はポート3000で開きます。DNS は TCP・UDP の5335番で公開します。標準の53番を使う場合は、本体で空いていることを確認して DNS ポートを変更してください。",
     },
     {
         "id": "uptime-kuma",

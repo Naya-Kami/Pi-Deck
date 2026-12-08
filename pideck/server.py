@@ -8,12 +8,13 @@ import argparse
 import base64
 import getpass
 import hashlib
-import http.cookies
 import json
 import shutil
 import socket
+import ssl
 import sys
 import tempfile
+from contextlib import ExitStack
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,12 +23,14 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
-from auth import AuthManager
+from auth import AuthConfigError, AuthManager, LoginRateLimited
 from backup import restore_backup, write_backup
+from dashboard_tls import dashboard_tls
 from catalog import get_app_template, get_catalog
 from metrics import collect_system_metrics
 from preinstall import install_initial_app, read_setup_results
 from readiness import DEFAULT_APPS, PROJECT_URL, report as readiness_report, verify_files
+from registry_lock import registry_writer
 from runtime import ContainerRuntime
 from site_page import PageChanged, page_fields, render_page, revision
 from verify_integrity import run_security_audit
@@ -86,18 +89,37 @@ def _parse_app_subpath(path: str, suffix: str) -> Optional[str]:
 
 class PiDeckServer(ThreadingHTTPServer):
     allow_reuse_address = True
-    daemon_threads = True
     request_queue_size = 32
+    daemon_threads = False
+    registry_guard = None
+
+    def server_close(self):
+        super().server_close()
+        if self.registry_guard is not None:
+            self.registry_guard.close()
 
     def __init__(self, server_address, handler_cls, runtime: ContainerRuntime, auth: AuthManager, bind_host: str, bind_port: int):
         super().__init__(server_address, handler_cls)
         self.runtime = runtime
         self.auth = auth
         self.is_loopback = ip_address(self.server_address[0]).is_loopback
+        self.tls = None
         self.auth.password_required = not self.is_loopback
         self.bind_host = bind_host
         self.bind_port = bind_port
         self._conn_sem = threading.BoundedSemaphore(32)
+
+    def finish_request(self, request, client_address):
+        if self.tls is None:
+            return super().finish_request(request, client_address)
+        request.settimeout(15)
+        # Do the handshake in the bounded worker, never in the accept loop.
+        try:
+            secured = self.tls.wrap_socket(request, server_side=True)
+        except (ssl.SSLError, TimeoutError, ConnectionError):
+            return
+        with secured:
+            super().finish_request(secured, client_address)
 
     def process_request_thread(self, request, client_address) -> None:
         try:
@@ -119,6 +141,13 @@ class PiDeckServer(ThreadingHTTPServer):
 class PiDeckHandler(BaseHTTPRequestHandler):
     server: PiDeckServer
 
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except AuthConfigError:
+            self.close_connection = True
+            self._send_json({"error": "認証設定を読み込めません。Pi 本体で auth.json を確認してください。"}, status=503)
+
     def setup(self) -> None:
         super().setup()
         self.connection.settimeout(15)
@@ -128,16 +157,8 @@ class PiDeckHandler(BaseHTTPRequestHandler):
         sys.stdout.flush()
 
     def _get_session_token(self) -> Optional[str]:
-        raw = self.headers.get("Cookie")
-        if not raw:
-            return None
-        c = http.cookies.SimpleCookie()
-        try:
-            c.load(raw)
-        except Exception:
-            return None
-        morsel = c.get("pideck_session")
-        return morsel.value if morsel else None
+        scheme, _, token = self.headers.get("Authorization", "").partition(" ")
+        return token if scheme.lower() == "bearer" and token else None
 
     def _is_authenticated(self) -> bool:
         return self.server.auth.validate_session(self._get_session_token())
@@ -214,7 +235,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "SAMEORIGIN")
-        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Referrer-Policy", "same-origin")
         self.send_header("Content-Security-Policy", csp)
         self._write_body(body)
 
@@ -243,8 +264,8 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             raise ValueError("JSONオブジェクトを指定してください。")
         return data
 
-    def _require_auth(self) -> bool:
-        if self._is_authenticated():
+    def _require_auth(self, form_token: Optional[str] = None) -> bool:
+        if self.server.auth.validate_session(form_token or self._get_session_token()):
             return True
         self._send_json({
             "error": "認証が必要です。",
@@ -288,7 +309,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html; charset=utf-8" if parsed.path != "/api/health" else "application/json; charset=utf-8")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "SAMEORIGIN")
-            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Referrer-Policy", "no-referrer" if parsed.path == "/api/health" else "same-origin")
             if parsed.path != "/api/health":
                 self.send_header("Content-Security-Policy", _cached_index_csp(STATIC_INDEX, STATIC_INDEX.read_bytes()))
             self.end_headers()
@@ -316,7 +337,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             self._send_json(
                 {
                     "ok": True,
-                    "version": "1.8.0",
+                    "version": "1.8.1",
                     "engine": self.server.runtime._refresh_engine(),
                     "demo_mode": False,
                 }
@@ -437,14 +458,16 @@ class PiDeckHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/api/backup/data":
-            if not self._require_auth():
-                return
             try:
                 cl = int(self.headers.get("Content-Length", "0") or "0")
-                if cl < 0 or cl > MAX_BODY_BYTES:
+                if cl < 0 or cl > 4096:
                     raise ValueError("リクエストサイズが大きすぎます。")
-                if cl > 0:
-                    self.rfile.read(cl)
+                raw = self.rfile.read(cl)
+                token = None
+                if self.headers.get_content_type() == "application/x-www-form-urlencoded":
+                    token = parse_qs(raw.decode("ascii")).get("session", [None])[0]
+                if not self._require_auth(token):
+                    return
                 self._serve_data_backup()
             except ValueError as exc:
                 self._send_json({"error": str(exc)}, status=400)
@@ -493,6 +516,8 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                     raise ValueError("ZIP ファイルサイズが上限 (25MB) を超えています。")
                 self.connection.settimeout(60)
                 zip_bytes = self.rfile.read(length)
+                if len(zip_bytes) != length:
+                    raise ValueError("ZIP のアップロードが途中で終了しました。")
                 if path == "/api/sites/deploy-zip":
                     qs = parse_qs(parsed.query)
                     name = (qs.get("name", ["my-site"])[0] or "my-site").strip()
@@ -520,34 +545,31 @@ class PiDeckHandler(BaseHTTPRequestHandler):
 
         if path == "/api/auth/login":
             client_ip = self.client_address[0] if self.client_address else "unknown"
-            if self.server.auth.is_rate_limited(client_ip):
+            raw_password = body.get("password", "")
+            if not isinstance(raw_password, str):
+                self._send_json({"error": "パスワードを文字列で指定してください。"}, status=400)
+                return
+            try:
+                token = self.server.auth.login(raw_password, client_ip)
+            except LoginRateLimited:
                 self._send_json(
                     {"error": "ログイン失敗が多すぎます。1分後に再試行してください。"},
                     status=HTTPStatus.TOO_MANY_REQUESTS,
                     extra_headers={"Retry-After": "60"},
                 )
                 return
-            raw_password = body.get("password", "")
-            if not isinstance(raw_password, str):
-                self._send_json({"error": "パスワードを文字列で指定してください。"}, status=400)
-                return
-            if not self.server.auth.verify_password(raw_password):
+            if token is None:
                 if self.server.auth.setup_required:
                     self._send_json({"error": "Pi 本体で初回パスワードを設定してください。", "setup_required": True}, status=401)
                     return
-                self.server.auth.record_failed_login(client_ip)
                 self._send_json({"error": "パスワードが正しくありません。"}, status=401)
                 return
-            self.server.auth.clear_failed_logins(client_ip)
-            token = self.server.auth.create_session()
-            cookie = f"pideck_session={token}; HttpOnly; SameSite=Strict; Path=/"
-            self._send_json({"ok": True}, extra_headers={"Set-Cookie": cookie})
+            self._send_json({"ok": True, "token": token})
             return
 
         if path == "/api/auth/logout":
             self.server.auth.revoke_session(self._get_session_token())
-            cookie = "pideck_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
-            self._send_json({"ok": True}, extra_headers={"Set-Cookie": cookie})
+            self._send_json({"ok": True})
             return
 
         if not self._require_auth():
@@ -555,18 +577,20 @@ class PiDeckHandler(BaseHTTPRequestHandler):
 
         try:
             if path == "/api/auth/configure":
-                enable = bool(body.get("enabled", False))
-                if enable:
-                    raw_password = body.get("password", "")
-                    if not isinstance(raw_password, str):
-                        raise ValueError("パスワードは4文字以上の文字列で指定してください。")
-                    self.server.auth.set_password(raw_password)
-                    token = self.server.auth.create_session()
-                    cookie = f"pideck_session={token}; HttpOnly; SameSite=Strict; Path=/"
-                    self._send_json({"ok": True, "enabled": True}, extra_headers={"Set-Cookie": cookie})
-                else:
-                    self.server.auth.disable()
-                    self._send_json({"ok": True, "enabled": False})
+                enable = body.get("enabled")
+                if not isinstance(enable, bool):
+                    raise ValueError("enabled に true または false を指定してください。")
+                try:
+                    token = self.server.auth.configure(enable, body.get("current_password", ""), body.get("password", ""),
+                                                       self.client_address[0])
+                except LoginRateLimited:
+                    self._send_json({"error": "1分後に再試行してください。"}, status=429,
+                                    extra_headers={"Retry-After": "60"})
+                    return
+                result = {"ok": True, "enabled": enable}
+                if token:
+                    result["token"] = token
+                self._send_json(result)
                 return
 
             if path == "/api/backup/import":
@@ -605,6 +629,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                     display_name=body.get("display_name"),
                     static_html=body.get("static_html"),
                     tailscale_exit_node=body.get("tailscale_exit_node"),
+                    dns_port=body.get("dns_port"),
                 )
                 self._send_json({"ok": True, "app": installed}, status=201)
                 return
@@ -633,6 +658,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                     env=body.get("env"),
                     display_name=body.get("display_name"),
                     tailscale_exit_node=body.get("tailscale_exit_node"),
+                    dns_port=body.get("dns_port"),
                 )
                 self._send_json({"ok": True, "app": updated})
                 return
@@ -659,9 +685,19 @@ class PiDeckHandler(BaseHTTPRequestHandler):
 
 
 def create_server(host: str, port: int, data_dir: Path) -> PiDeckServer:
-    runtime = ContainerRuntime(data_dir=data_dir, reserved_ports=[port] if port > 0 else [])
-    auth = AuthManager(config_path=data_dir / "auth.json")
-    srv = PiDeckServer((host, port), PiDeckHandler, runtime=runtime, auth=auth, bind_host=host, bind_port=port)
+    with ExitStack() as guard:
+        guard.enter_context(registry_writer(data_dir))
+        runtime = ContainerRuntime(data_dir=data_dir, reserved_ports=[port] if port > 0 else [])
+        auth = AuthManager(config_path=data_dir / "auth.json")
+        srv = PiDeckServer((host, port), PiDeckHandler, runtime=runtime, auth=auth, bind_host=host, bind_port=port)
+        try:
+            runtime.protect_existing_sites()
+            srv.tls = dashboard_tls(data_dir, srv.server_address[0])
+            srv.auth.password_required = srv.tls is not None or not srv.is_loopback
+        except BaseException:
+            srv.server_close()
+            raise
+        srv.registry_guard = guard.pop_all()
     # Record actual ephemeral port if port=0 was passed
     actual_port = srv.server_address[1]
     srv.bind_port = actual_port
@@ -679,11 +715,14 @@ def main(default_host: str = "0.0.0.0") -> None:
     args = parser.parse_args()
 
     if args.init_password:
-        auth = AuthManager(Path(args.data_dir) / "auth.json")
+        try:
+            auth = AuthManager(Path(args.data_dir) / "auth.json", local_initialization=True)
+        except AuthConfigError as exc:
+            parser.exit(1, f"{exc}\n")
         if auth.enabled:
             print("PiDeck のパスワードは設定済みです。")
             return
-        password = getpass.getpass("初回パスワード（4文字以上）: ")
+        password = getpass.getpass("初回パスワード（15文字以上）: ")
         if password != getpass.getpass("確認のため、もう一度入力してください: "):
             parser.error("パスワードが一致しません。")
         try:
@@ -697,13 +736,17 @@ def main(default_host: str = "0.0.0.0") -> None:
         parser.error("ポート番号は 1〜65535 の範囲で指定してください。")
     if args.managed and not verify_files():
         raise SystemExit(1)
-    srv = create_server(args.host, args.port, Path(args.data_dir))
+    try:
+        srv = create_server(args.host, args.port, Path(args.data_dir))
+    except RuntimeError as exc:
+        parser.exit(1, f"{exc}\n")
     if srv.runtime.engine == "unavailable":
         print(f"[PiDeck] Docker / Podman を確認してください。導入手順 {PROJECT_URL}", flush=True)
     mode = srv.runtime.engine.upper()
     print("==========================================")
-    print(f"  PiDeck Server Manager v1.8  [{mode}]")
-    print(f"  URL: http://127.0.0.1:{srv.bind_port}")
+    print(f"  PiDeck Server Manager v1.8.1  [{mode}]")
+    scheme = "https" if srv.tls else "http"
+    print(f"  URL: {scheme}://127.0.0.1:{srv.bind_port}")
     print(f"  Data: {Path(args.data_dir).resolve()}")
     print("==========================================")
     try:

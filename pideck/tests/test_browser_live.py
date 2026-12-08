@@ -1,6 +1,11 @@
 """Exercise the management buttons with a real container engine and Chromium."""
 
+import base64
 import io
+import hashlib
+import secrets
+import subprocess
+import tarfile
 import os
 import shutil
 import socket
@@ -40,10 +45,11 @@ def read_page(port):
             time.sleep(0.1)
 
 
-def site_zip(index, html):
+def site_zip(files):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr(index, html)
+        for name, content in files.items():
+            archive.writestr(name, content)
     return {"name": "site.zip", "mimeType": "application/zip", "buffer": buffer.getvalue()}
 
 
@@ -53,17 +59,35 @@ class LiveBrowserTest(unittest.TestCase):
         site_name = "site-" + unique
         executable = os.environ.get("PIDECK_TEST_CHROMIUM") or shutil.which("chromium")
         with tempfile.TemporaryDirectory() as folder:
-            with create_server("127.0.0.1", 0, Path(folder)) as server:
+            with create_server("0.0.0.0", 0, Path(folder)) as server:
                 if server.runtime.engine == "unavailable":
                     self.skipTest("Docker or Podman is required")
+                password = secrets.token_urlsafe(24)
+                server.auth.set_password(password)
+                public_key = subprocess.check_output(["openssl", "x509", "-in", str(Path(folder) / "tls/server.crt"), "-pubkey", "-noout"])
+                der = subprocess.check_output(["openssl", "pkey", "-pubin", "-outform", "DER"], input=public_key)
+                pin = base64.b64encode(hashlib.sha256(der).digest()).decode()
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
                 try:
                     with sync_playwright() as driver:
-                        browser = driver.chromium.launch(executable_path=executable)
+                        browser = driver.chromium.launch(executable_path=executable, args=["--ignore-certificate-errors-spki-list=" + pin])
                         page = browser.new_page()
-                        page.goto(f"http://127.0.0.1:{server.server_port}/")
+                        page.goto(f"https://127.0.0.1:{server.server_port}/")
+                        page.locator("#loginPassword").fill(password)
+                        page.locator('[data-action="submit-login"]').click()
                         self.exercise_dashboard(page, unique, site_name)
+                        page.locator('[data-action="open-auth-config"]').click()
+                        page.locator("#currentAuthPass").fill(password)
+                        rotated = secrets.token_urlsafe(24)
+                        page.locator("#newAuthPass").fill(rotated)
+                        page.get_by_role("button", name="パスワードを変更").click()
+                        expect(page.locator("#toastStack")).to_contain_text("管理パスワードを設定しました")
+                        page.locator('[data-action="lock-now"]').click()
+                        page.locator("#loginPassword").fill(rotated)
+                        page.locator('[data-action="submit-login"]').click()
+                        expect(page.locator("#loginBackdrop")).not_to_have_class("modal-backdrop open")
+                        self.assertFalse(server.auth.verify_password(password))
                         browser.close()
                 finally:
                     server.shutdown()
@@ -113,16 +137,35 @@ class LiveBrowserTest(unittest.TestCase):
         nav("web")
         with page.expect_file_chooser() as chooser:
             action("trigger-zip-deploy").filter(has_text="ZIPからサイト公開").click()
-        chooser.value.set_files(site_zip("index.htm", "published from browser"))
+        html = '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="assets/style.css"><h1>ZIP のページ</h1><img src="assets/pixel.png"><script src="assets/site.js"></script>'
+        pixel = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGxkAAAAASUVORK5CYII=")
+        chooser.value.set_files(site_zip({
+            "project/package.json": '{"scripts":{"build":"vite build"}}',
+            "project/index.html": "development page",
+            "project/dist/index.htm": html,
+            "project/dist/assets/style.css": "h1 { color: rgb(12, 34, 56); }",
+            "project/dist/assets/site.js": "document.title = 'ZIP ready'",
+            "project/dist/assets/pixel.png": pixel,
+        }))
         page.locator("#zipSiteName").fill(site_name.removeprefix("site-"))
         page.locator("#zipSitePort").fill(str(web_port))
-        action("submit-zip-deploy").click()
+        with page.expect_request(f"http://127.0.0.1:{web_port}/") as public_request:
+            action("submit-zip-deploy").click()
+        public_headers = public_request.value.all_headers()
+        self.assertNotIn("cookie", public_headers)
+        self.assertNotIn("authorization", public_headers)
+        expect(page).to_have_url(f"http://127.0.0.1:{web_port}/", timeout=20000)
+        expect(page.get_by_role("heading", name="ZIP のページ")).to_have_css("color", "rgb(12, 34, 56)")
+        expect(page).to_have_title("ZIP ready")
+        self.assertEqual(1, page.locator("img").evaluate("(image) => image.naturalWidth"))
+        self.assertEqual(404, page.request.get(f"http://127.0.0.1:{web_port}/package.json").status)
+        page.go_back()
+        nav("web")
         update = page.locator(f'#webAppsGrid [data-action="trigger-zip-update"][data-app="{site_name}"]')
         expect(update).to_be_visible(timeout=20000)
-        self.assertEqual("published from browser", read_page(web_port))
         with page.expect_file_chooser() as chooser:
             update.click()
-        chooser.value.set_files(site_zip("index.html", "updated from browser"))
+        chooser.value.set_files(site_zip({"site/pages/home.html": "updated from browser"}))
         expect(page.locator("#toastStack")).to_contain_text("を更新しました")
         self.assertEqual("updated from browser", read_page(web_port))
 
@@ -147,6 +190,12 @@ class LiveBrowserTest(unittest.TestCase):
         page.keyboard.press("Escape")
 
         nav("settings")
+        action("export-data-backup").click()
+        with page.expect_download(timeout=60000) as download:
+            page.get_by_role("button", name="バックアップを作成").click()
+        with tarfile.open(download.value.path()) as backup:
+            self.assertIn("manifest.json", backup.getnames())
+        page.keyboard.press("Escape")
         action("check-readiness").click()
         expect(page.locator("#readinessResults")).to_contain_text("配布ファイル")
 

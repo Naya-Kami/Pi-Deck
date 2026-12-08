@@ -17,7 +17,7 @@ Verification suites include:
 """
 
 import concurrent.futures
-import http.cookiejar
+import ssl
 import json
 import os
 import secrets
@@ -39,9 +39,11 @@ from server import create_server, main as server_main  # noqa: E402
 from verify_integrity import run_security_audit  # noqa: E402
 
 
-def make_opener():
-    cj = http.cookiejar.CookieJar()
-    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+def make_opener(certificate=None):
+    if certificate:
+        context = ssl.create_default_context(cafile=str(certificate))
+        return urllib.request.build_opener(urllib.request.HTTPSHandler(context=context))
+    return urllib.request.build_opener()
 
 
 def req_json(opener, base_url, path, method="GET", payload=None, extra_headers=None):
@@ -52,7 +54,11 @@ def req_json(opener, base_url, path, method="GET", payload=None, extra_headers=N
     req = urllib.request.Request(f"{base_url}{path}", data=data, method=method, headers=headers)
     try:
         with opener.open(req, timeout=5) as resp:
-            return resp.status, json.loads(resp.read().decode("utf-8"))
+            body = json.loads(resp.read().decode("utf-8"))
+            if path in ("/api/auth/login", "/api/auth/configure") and "token" in body:
+                assert resp.headers.get("Set-Cookie") is None
+                opener.addheaders = [("Authorization", "Bearer " + body["token"])]
+            return resp.status, body
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read().decode("utf-8"))
 
@@ -62,11 +68,18 @@ def check_lan_first_login() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         with create_server("0.0.0.0", 0, directory) as srv:
-            base = f"http://127.0.0.1:{srv.server_port}"
+            base = f"https://127.0.0.1:{srv.server_port}"
             thread = threading.Thread(target=srv.serve_forever, daemon=True)
             thread.start()
             try:
-                client = make_opener()
+                certificate = directory / "tls/server.crt"
+                client = make_opener(certificate)
+                try:
+                    urllib.request.urlopen(f"http://127.0.0.1:{srv.server_port}/api/health", timeout=3)
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError("The LAN dashboard must require TLS")
                 status, body = req_json(client, base, "/api/apps")
                 assert status == 401 and body["setup_required"]
                 status, _ = req_json(client, base, "/api/auth/configure", "POST", {"enabled": True, "password": password})
@@ -84,8 +97,14 @@ def check_lan_first_login() -> None:
                 assert status == 200
                 status, _ = req_json(client, base, "/api/auth/configure", "POST", {"enabled": False})
                 assert status == 400
-                status, _ = req_json(make_opener(), base, "/api/apps")
+                status, _ = req_json(make_opener(certificate), base, "/api/apps")
                 assert status == 401
+                config = directory / "auth.json"
+                good = config.read_bytes()
+                config.write_text("{")
+                assert req_json(client, base, "/api/apps")[0] == 503
+                config.write_bytes(good)
+                assert req_json(client, base, "/api/apps")[0] == 401
             finally:
                 srv.shutdown()
                 thread.join()
@@ -243,7 +262,7 @@ def run_e2e() -> None:
             assert st == 200 and "caddy" in imp["imported"]
 
             print("[9/12] Testing Auth Lock, Brute-Force Rate Limit (429) & Login...")
-            st, cfg = req_json(opener, base, "/api/auth/configure", method="POST", payload={"enabled": True, "password": "rpi-secret-2026"})
+            st, cfg = req_json(opener, base, "/api/auth/configure", method="POST", payload={"enabled": True, "password": "rpi-test-secret-2026"})
             assert st == 200 and cfg["enabled"] is True
 
             anon = make_opener()
@@ -258,7 +277,7 @@ def run_e2e() -> None:
 
             # Clear rate limit via auth manager for final valid login check
             srv.auth.clear_failed_logins("127.0.0.1")
-            st, _ = req_json(anon, base, "/api/auth/login", method="POST", payload={"password": "rpi-secret-2026"})
+            st, _ = req_json(anon, base, "/api/auth/login", method="POST", payload={"password": "rpi-test-secret-2026"})
             assert st == 200
             st, sec = req_json(anon, base, "/api/security/audit")
             assert st == 200 and sec["passed"] is True and sec["auth_enabled"] is True

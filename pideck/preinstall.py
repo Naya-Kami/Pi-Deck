@@ -16,6 +16,7 @@ from typing import Dict, List
 from auth import AuthManager
 from catalog import get_app_template
 from readiness import DEFAULT_APPS
+from registry_lock import registry_writer
 from runtime import ContainerRuntime
 
 
@@ -66,27 +67,28 @@ def run_preinstall(
     ts_hostname: str = "pideck-rpi",
     port: int = 8090,
 ) -> Dict[str, List[str]]:
-    rt = ContainerRuntime(data_dir=data_dir, reserved_ports=[port])
-    installed: List[str] = []
-    skipped: List[str] = []
+    with registry_writer(data_dir):
+        rt = ContainerRuntime(data_dir=data_dir, reserved_ports=[port])
+        installed: List[str] = []
+        skipped: List[str] = []
 
-    for app_id in apps:
-        clean_id = app_id.strip().lower()
-        if not clean_id:
-            continue
-        env: Dict[str, str] = {}
-        if clean_id == "tailscale":
-            env["TS_HOSTNAME"] = ts_hostname or "pideck-rpi"
-            if ts_authkey:
-                env["TS_AUTHKEY"] = ts_authkey
-        if get_app_template(clean_id) and install_initial_app(rt, clean_id, env):
-            installed.append(clean_id)
-        else:
-            entry = read_setup_results(data_dir).get(clean_id, {})
-            print(f"[PiDeck Preinstall] {clean_id}: {entry.get('detail', '対象外')}")
-            skipped.append(clean_id)
+        for app_id in apps:
+            clean_id = app_id.strip().lower()
+            if not clean_id:
+                continue
+            env: Dict[str, str] = {}
+            if clean_id == "tailscale":
+                env["TS_HOSTNAME"] = ts_hostname or "pideck-rpi"
+                if ts_authkey:
+                    env["TS_AUTHKEY"] = ts_authkey
+            if get_app_template(clean_id) and install_initial_app(rt, clean_id, env):
+                installed.append(clean_id)
+            else:
+                entry = read_setup_results(data_dir).get(clean_id, {})
+                print(f"[PiDeck Preinstall] {clean_id}: {entry.get('detail', '対象外')}")
+                skipped.append(clean_id)
 
-    return {"installed": installed, "skipped": skipped}
+        return {"installed": installed, "skipped": skipped}
 
 
 def main() -> None:
@@ -103,6 +105,15 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8090)
     args = parser.parse_args()
 
+    if args.initial_password:
+        am = AuthManager(Path(args.data_dir) / "auth.json")
+        if not am.enabled:
+            try:
+                am.set_password(args.initial_password)
+            except ValueError as exc:
+                parser.error(str(exc))
+            print("[PiDeck Preinstall] Initial browser password lock enabled.")
+
     app_list = [x.strip() for x in args.apps.split(",") if x.strip()]
     res = run_preinstall(
         data_dir=Path(args.data_dir),
@@ -111,11 +122,6 @@ def main() -> None:
         ts_hostname=args.ts_hostname.strip(),
         port=args.port,
     )
-    if len(args.initial_password) >= 4:
-        am = AuthManager(Path(args.data_dir) / "auth.json")
-        if not am.enabled:
-            am.set_password(args.initial_password)
-            print("[PiDeck Preinstall] Initial browser password lock enabled.")
     print(f"[PiDeck Preinstall] installed={res['installed']} skipped={res['skipped']}")
 
 

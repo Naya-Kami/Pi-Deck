@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set
 from urllib.parse import urlsplit
 
+from public_files import contains_private_key, private_name, quarantine_old_files
 from catalog import get_app_template, is_trusted_image
 from readiness import load_bundled_image
 from site_page import PageChanged, legacy_starter, page_fields, render_page, revision
@@ -41,6 +42,31 @@ SAFE_IMAGE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{1,159}$")
 SAFE_ENV_KEY_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,127}$")
 SAFE_ACCENT_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 EXIT_NODE_FLAGS = ("--advertise-exit-node", "-advertise-exit-node")
+
+
+MASKED_ENV = "••••••••"
+# Only known template settings with a constrained value may leave the runtime.
+_PUBLIC_ENV = {
+    "tailscale": {
+        "TS_HOSTNAME": r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?",
+        "TS_STATE_DIR": r"/var/lib/tailscale",
+        "TS_AUTH_ONCE": r"(?i:true|false|0|1|t|f)",
+        "TS_USERSPACE": r"(?i:true|false|0|1|t|f)",
+        "TS_EXTRA_ARGS": r"--(?:accept-dns|advertise-exit-node)=(?:true|false)(?: --(?:accept-dns|advertise-exit-node)=(?:true|false))*",
+    },
+    "wg-easy": {
+        "WG_HOST": r"[a-zA-Z0-9.-]{1,253}",
+        "INIT_ENABLED": r"true|false",
+    },
+}
+
+
+def _public_env(template_id, env):
+    rules = _PUBLIC_ENV.get(template_id, {})
+    return {
+        key: value if not value or (key in rules and re.fullmatch(rules[key], value)) else MASKED_ENV
+        for key, value in env.items()
+    }
 
 
 def _append_log(rec: Dict[str, Any], message: str, limit: int = 50) -> None:
@@ -138,6 +164,64 @@ def validate_port(port: Any) -> int:
     return p
 
 
+def _with_dns_port(template_id: Optional[str], extra_ports: List[Dict[str, Any]],
+                   dns_port: Optional[int]) -> List[Dict[str, Any]]:
+    if dns_port is None:
+        return extra_ports
+    if template_id != "adguard-home":
+        raise ValueError("DNS ポートは AdGuard Home の設定です。")
+    port = validate_port(dns_port)
+    if not port:
+        raise ValueError("DNS ポートは 1〜65535 の範囲で指定してください。")
+    return [dict(binding, host=port) if binding["container"] == 53 else binding for binding in extra_ports]
+
+
+def _site_index(web_dir: Path) -> Path:
+    html = web_dir / "index.html"
+    htm = web_dir / "index.htm"
+    return htm if not html.is_file() and htm.is_file() else html
+
+
+def _zip_public_root(staging: Path) -> Path:
+    root = staging
+    while True:
+        entries = list(root.iterdir())
+        if len(entries) != 1 or not entries[0].is_dir():
+            break
+        root = entries[0]
+
+    # A project archive can include both the development HTML and a built site.
+    manifest = root / "package.json"
+    if manifest.is_file() or not _site_index(root).is_file():
+        outputs = [root / name for name in ("dist", "build", "out") if _site_index(root / name).is_file()]
+        if len(outputs) == 1:
+            return outputs[0]
+        if len(outputs) > 1:
+            raise ValueError("公開候補が複数あります。表示するサイトのフォルダーだけを ZIP にしてください。")
+        if manifest.is_file():
+            try:
+                project = json.loads(manifest.read_bytes())
+            except (ValueError, RecursionError):
+                project = None
+            scripts = project.get("scripts") if isinstance(project, dict) else None
+            if isinstance(scripts, dict) and scripts.get("build"):
+                raise ValueError("ビルド済みのページが見つかりません。ビルドして、生成された公開フォルダーを ZIP にしてください。")
+
+    if _site_index(root).is_file():
+        return root
+    pages = [entry for entry in root.iterdir() if entry.is_file() and entry.suffix.lower() in (".html", ".htm")]
+    if len(pages) == 1 and not (root / "index.html").exists():
+        # Keep links to the original filename working as well as the site's / URL.
+        shutil.copyfile(pages[0], root / "index.html")
+        return root
+    if not pages:
+        candidates = {p.parent for p in root.rglob("index.*") if p.name in ("index.html", "index.htm") and p.is_file()}
+        roots = [p for p in candidates if candidates.isdisjoint(p.parents)]
+        if len(roots) == 1:
+            return roots[0]
+    raise ValueError("トップページを特定できません。表示する HTML を index.html にして、画像や CSS と一緒に ZIP にしてください。")
+
+
 def _make_web_directory_readable(path: Path) -> None:
     # A web worker in the container may have a different UID.
     mode = stat.S_IMODE(path.stat().st_mode)
@@ -179,6 +263,8 @@ def _read_site_file(path: Path) -> Optional[str]:
 
 def _write_site_file(path: Path, text: str) -> None:
     """Atomically replace path via an unpredictable O_EXCL temp file (never follows symlinks)."""
+    if contains_private_key(io.BytesIO(text.encode("utf-8"))):
+        raise ValueError("秘密鍵を含むページは公開できません。")
     parent = path.parent
     if parent.is_symlink():
         raise ValueError("公開ディレクトリにはシンボリックリンクを使用できません。")
@@ -210,6 +296,14 @@ class ContainerRuntime:
         self.selinux_enforcing = self._detect_selinux()
         self.engine = self._detect_engine()
         self._state: Dict[str, Any] = self._load_state()
+
+    def protect_existing_sites(self) -> None:
+        for record in self._state["apps"].values():
+            template = get_app_template(record.get("template_id")) or {}
+            web_sub = template.get("editable_web_sub")
+            if web_sub:
+                name = sanitize_name(record["name"])
+                quarantine_old_files(self.apps_dir / name / web_sub, self.data_dir, name)
 
     @staticmethod
     def _detect_selinux() -> bool:
@@ -248,17 +342,21 @@ class ContainerRuntime:
 
     def _load_state(self) -> Dict[str, Any]:
         with self._lock:
-            if self.state_file.exists() and not self.state_file.is_symlink():
-                try:
-                    if (self.state_file.stat().st_mode & 0o077) != 0:
-                        self.state_file.chmod(0o600)
-                except OSError:
-                    pass
-                try:
-                    return json.loads(self.state_file.read_text(encoding="utf-8"))
-                except Exception:
-                    pass
-            return {"apps": {}}
+            try:
+                info = self.state_file.lstat()
+            except FileNotFoundError:
+                return {"apps": {}}
+            try:
+                if not stat.S_ISREG(info.st_mode):
+                    raise ValueError("通常のファイルを指定してください。")
+                if info.st_mode & 0o077:
+                    self.state_file.chmod(0o600)
+                state = json.loads(self.state_file.read_text(encoding="utf-8"))
+                if not isinstance(state, dict) or not isinstance(state.get("apps"), dict):
+                    raise ValueError("アプリ一覧の形式が正しくありません。")
+                return state
+            except (ValueError, OSError, RecursionError) as exc:
+                raise RuntimeError(f"アプリ登録を読み込めません。{self.state_file} の内容と権限を確認してください。") from exc
 
     def _save_state(self) -> None:
         with self._lock:
@@ -441,28 +539,6 @@ class ContainerRuntime:
             except OSError:
                 pass
 
-    def _format_masked_command(self, rec: Dict[str, Any]) -> str:
-        engine_name = self.engine
-        args = self._build_run_args(rec)
-        masked: List[str] = []
-        skip_mask = False
-        for a in args:
-            if skip_mask:
-                if "=" in a:
-                    k, v = a.split("=", 1)
-                    if any(s in k.upper() for s in ("KEY", "PASS", "SECRET", "TOKEN")) and v:
-                        masked.append(f"{k}=***")
-                    else:
-                        masked.append(a)
-                else:
-                    masked.append(a)
-                skip_mask = False
-            else:
-                masked.append(a)
-                if a == "-e":
-                    skip_mask = True
-        return " ".join(shlex.quote(x) for x in [engine_name, *masked])
-
     def _live_container_status(self, container_name: str) -> str:
         if self.engine == "unavailable":
             return "unknown"
@@ -480,19 +556,13 @@ class ContainerRuntime:
         out = dict(rec)
         out.pop("logs", None)
         out["trusted"] = is_trusted_image(out.get("image", ""))
-        out["run_command"] = self._format_masked_command(rec)
+        out["env"] = _public_env(rec.get("template_id"), rec.get("env", {}))
+        out["run_command"] = shlex.join([self.engine, *self._build_run_args(out)])
         out["editable_html"] = bool(rec.get("editable_web_sub"))
         accent = str(out.get("accent", "#007AFF"))
         out["accent"] = accent if SAFE_ACCENT_RE.match(accent) else "#007AFF"
         if rec.get("template_id") == "tailscale":
             out["tailscale_exit_node"] = _advertises_exit_node(rec.get("env", {}))
-        masked_env = {}
-        for k, v in out.get("env", {}).items():
-            if any(s in k.upper() for s in ("KEY", "PASS", "SECRET", "TOKEN")) and v:
-                masked_env[k] = "••••••••"
-            else:
-                masked_env[k] = v
-        out["env"] = masked_env
         return out
 
     def list_apps(self) -> List[Dict[str, Any]]:
@@ -519,9 +589,12 @@ class ContainerRuntime:
         static_html: Optional[str] = None,
         *,
         tailscale_exit_node: Optional[bool] = None,
+        dns_port: Optional[int] = None,
         start: bool = True,
     ) -> Dict[str, Any]:
         with self._lock:
+            if static_html is not None and not isinstance(static_html, str):
+                raise ValueError("HTML を文字列で指定してください。")
             if env is not None and not isinstance(env, dict):
                 raise ValueError("環境変数はオブジェクト形式で指定してください。")
             tpl = get_app_template(template_id) if template_id else None
@@ -572,6 +645,7 @@ class ContainerRuntime:
                 raise ValueError(f"「{app_name}」はすでにインストールされています。別の名前を指定してください。")
 
             # Validate primary port AND all extra_ports against used & reserved ports
+            extra_ports = _with_dns_port(template_id, extra_ports, dns_port)
             self._validate_ports_available(host_port, extra_ports)
 
             app_dir = self.apps_dir / app_name
@@ -582,6 +656,7 @@ class ContainerRuntime:
                 host_path, _ = _validate_volume_spec(app_dir, v)
                 host_path.mkdir(parents=True, exist_ok=True)
 
+            initial_html = static_html
             if static_html is not None or app_name.startswith("site-") or editable_web_sub:
                 web_sub = editable_web_sub or "html"
                 editable_web_sub = web_sub
@@ -589,13 +664,12 @@ class ContainerRuntime:
                 if web_dir.is_symlink():
                     raise ValueError("公開ディレクトリにはシンボリックリンクを使用できません。")
                 web_dir.mkdir(parents=True, exist_ok=True)
+                if tpl and tpl.get("editable_web_sub"):
+                    quarantine_old_files(web_dir, self.data_dir, app_name)
                 _make_web_directory_readable(web_dir)
                 index_file = web_dir / "index.html"
-                if static_html is not None:
-                    _write_site_file(index_file, static_html)
-                elif not os.path.lexists(index_file) and not os.path.lexists(web_dir / "index.htm"):
-                    # lexists(): a dangling symlink left in a retained folder must not be followed.
-                    _write_site_file(index_file, legacy_starter(escape(str(app_display))))
+                if static_html is None and not os.path.lexists(index_file) and not os.path.lexists(web_dir / "index.htm"):
+                    initial_html = legacy_starter(escape(str(app_display)))
 
             record = {
                 "name": app_name,
@@ -642,14 +716,22 @@ class ContainerRuntime:
                         raise RuntimeError(f"コンテナの起動に失敗しました: {proc.stderr.strip()}")
                 self._state["apps"][app_name] = record
                 self._save_state()
-            except (OSError, RuntimeError):
+                # Publish only after the container and its registration succeeded.
+                if initial_html is not None:
+                    try:
+                        _write_site_file(index_file, initial_html)
+                    except (OSError, ValueError):
+                        del self._state["apps"][app_name]
+                        self._save_state()
+                        raise
+            except (OSError, ValueError, RuntimeError):
                 self._state["apps"].pop(app_name, None)
                 if container_id:
                     self._run_cmd(["rm", "-f", container_id], timeout=30)
                 raise
             return self._public_record(record)
 
-    def _replace_container(self, updated: Dict[str, Any], *, start: Optional[bool] = None) -> bool:
+    def _replace_container(self, updated: Dict[str, Any]) -> str:
         name = f"pideck-{updated['name']}"
         suffix = uuid.uuid4().hex[:12]
         candidate = f"{name}-new-{suffix}"
@@ -669,9 +751,11 @@ class ContainerRuntime:
             except (OSError, RuntimeError) as rb_exc:
                 logging.warning("ロールバック操作 %s で例外が発生しました: %s", args[0], rb_exc)
 
-        old = self._run_cmd(["inspect", "-f", "{{.State.Running}}", name], timeout=5)
-        was_running = old.returncode == 0 and old.stdout.strip().lower() == "true"
-        should_start = was_running if start is None else start
+        status = self._live_container_status(updated["name"])
+        if status not in ("running", "exited", "stopped", "created", "configured", "dead", "missing"):
+            raise RuntimeError(f"{name} の状態 ({status}) を確認してから再実行してください。")
+        was_running = status == "running"
+        should_start = was_running or (status == "missing" and updated.get("status") == "running")
         # Create first so an invalid replacement does not interrupt service.
         try:
             create_res = self._create_container_with_env(updated, cname=candidate, timeout=180)
@@ -687,7 +771,7 @@ class ContainerRuntime:
         try:
             if was_running:
                 checked(["stop", name], timeout=60)
-            if old.returncode == 0:
+            if status != "missing":
                 checked(["rename", name, previous])
                 backed_up = True
             checked(["rename", container_id, name])
@@ -705,10 +789,10 @@ class ContainerRuntime:
             try:
                 checked(["rm", previous])
             except (OSError, RuntimeError) as exc:
-                # The replacement is already serving. Persist its settings even
+                # The replacement is in place. Persist its settings even
                 # if the engine could not clean up the stopped old container.
                 logging.warning("旧コンテナ %s の後片付けに失敗しました: %s", previous, exc)
-        return should_start
+        return "running" if should_start else "stopped"
 
     def reconfigure_app(
         self,
@@ -718,6 +802,7 @@ class ContainerRuntime:
         display_name: Optional[str] = None,
         *,
         tailscale_exit_node: Optional[bool] = None,
+        dns_port: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Update port/env/display_name on an installed app and recreate its container."""
         with self._lock:
@@ -734,7 +819,7 @@ class ContainerRuntime:
                 validated_env = validate_env_map(env)
                 for k, sv in validated_env.items():
                     # Preserve masked secrets if the UI sent back placeholder dots
-                    if sv == "••••••••":
+                    if sv == MASKED_ENV:
                         continue
                     new_env[k] = sv
 
@@ -743,22 +828,22 @@ class ContainerRuntime:
             updated["logs"] = list(rec.get("logs", []))
             updated["port"] = new_port
             updated["env"] = new_env
+            old_ports = rec.get("extra_ports", [])
+            updated["extra_ports"] = _with_dns_port(rec.get("template_id"), old_ports, dns_port)
             if display_name is not None:
                 clean_display = str(display_name).strip()
                 if clean_display:
                     updated["display_name"] = clean_display
 
-            if new_port == rec["port"] and new_env == rec.get("env", {}):
+            if new_port == rec["port"] and new_env == rec.get("env", {}) and updated["extra_ports"] == old_ports:
                 updated["status"] = self._live_container_status(clean)
                 self._state["apps"][clean] = updated
                 self._save_state()
                 return self._public_record(updated)
 
-            self._validate_ports_available(new_port, rec.get("extra_ports", []), exclude_app=clean)
-            self._replace_container(updated, start=True)
-
-            updated["status"] = "running"
-            _append_log(updated, f"[{clean}] Reconfigured (port={new_port}) and restarted")
+            self._validate_ports_available(new_port, updated["extra_ports"], exclude_app=clean)
+            updated["status"] = self._replace_container(updated)
+            _append_log(updated, f"[{clean}] Reconfigured (port={new_port}, {updated['status']})")
             self._state["apps"][clean] = updated
             self._save_state()
             return self._public_record(updated)
@@ -778,9 +863,7 @@ class ContainerRuntime:
                 pull = self._run_cmd(["pull", rec["image"]], timeout=180)
                 if pull.returncode != 0:
                     raise RuntimeError(f"イメージの更新に失敗しました: {(pull.stderr or pull.stdout).strip()}")
-                was_stopped = rec.get("status") == "stopped" and self._live_container_status(clean) != "running"
-                started = self._replace_container(rec, start=not was_stopped)
-                rec["status"] = "running" if started else "stopped"
+                rec["status"] = self._replace_container(rec)
                 _append_log(rec, f"[{clean}] Pulled latest {rec['image']} and recreated container")
                 self._save_state()
                 return self._public_record(rec)
@@ -871,11 +954,6 @@ class ContainerRuntime:
             if not clean_infos:
                 raise ValueError("ZIP に公開可能なファイルが含まれていません。")
 
-            # Detect single top-level wrapper folder (e.g. my-site/index.html -> index.html)
-            top_parts = {Path(i.filename).parts[0] for i in clean_infos if len(Path(i.filename).parts) > 1}
-            has_root_file = any(len(Path(i.filename).parts) == 1 for i in clean_infos)
-            strip_prefix = next(iter(top_parts)) if (len(top_parts) == 1 and not has_root_file) else None
-
             total_size = 0
             members = []
 
@@ -887,8 +965,6 @@ class ContainerRuntime:
                 rel_parts = list(Path(info.filename).parts)
                 if any(part in ("..", "") or "/" in part or "\\" in part or ":" in part for part in rel_parts):
                     raise ValueError(f"不正なパスが含まれています: {info.filename}")
-                if strip_prefix and rel_parts and rel_parts[0] == strip_prefix:
-                    rel_parts = rel_parts[1:]
                 if not rel_parts:
                     continue
 
@@ -897,6 +973,10 @@ class ContainerRuntime:
                     raise ValueError("展開後の合計サイズが上限 (50MB) を超えています。")
 
                 members.append((Path(*rel_parts), info))
+
+            for path, _ in members:
+                if any(private_name(part) for part in path.parts):
+                    raise ValueError(f"非公開ファイルを ZIP から取り除いてください: {path}")
 
             if target_dir.is_symlink():
                 raise ValueError("公開ディレクトリにはシンボリックリンクを使用できません。")
@@ -916,7 +996,7 @@ class ContainerRuntime:
                     dest = incoming / relative_path
                     try:
                         dest.parent.mkdir(parents=True, exist_ok=True)
-                        with zf.open(info) as src, dest.open("wb") as out:
+                        with zf.open(info) as src, dest.open("xb") as out:
                             while True:
                                 chunk = src.read(65536)
                                 if not chunk:
@@ -930,11 +1010,18 @@ class ContainerRuntime:
                     except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError) as exc:
                         raise ValueError("ZIP ファイルの展開に失敗しました（破損またはパスワード保護されています）。") from exc
                 # Only the public files leave this private staging directory.
-                for entry in incoming.rglob("*"):
+                for path, _ in members:
+                    with (incoming / path).open("rb") as stream:
+                        if contains_private_key(stream):
+                            raise ValueError(f"秘密鍵を含むファイルを ZIP から取り除いてください: {path}")
+                public = _zip_public_root(incoming)
+                for entry in public.rglob("*"):
                     entry.chmod(0o755 if entry.is_dir() else 0o644)
-                has_index = (incoming / "index.html").is_file() or (incoming / "index.htm").is_file()
-                ContainerRuntime._publish_site(incoming, target_dir)
-            return {"files_extracted": len(members), "has_index": has_index, "unwrapped_dir": strip_prefix}
+                relative_root = public.relative_to(incoming)
+                published_files = sum(path.is_relative_to(relative_root) for path, _ in members)
+                prefix = relative_root.as_posix() if public != incoming else None
+                ContainerRuntime._publish_site(public, target_dir)
+            return {"files_extracted": published_files, "has_index": True, "unwrapped_dir": prefix}
 
     def deploy_site_zip(
         self,
@@ -960,6 +1047,8 @@ class ContainerRuntime:
             app_dir = self.apps_dir / app_name
             web_dir = app_dir / "html"
             retained_app = app_dir.exists()
+            if app_dir.is_symlink():
+                raise ValueError("アプリディレクトリにシンボリックリンクは使用できません。")
             if web_dir.is_symlink():
                 raise ValueError("公開ディレクトリにはシンボリックリンクを使用できません。")
             # Removing an app deliberately retains its files. Keep them until
@@ -1075,11 +1164,11 @@ class ContainerRuntime:
                 raise ValueError("公開ディレクトリにはシンボリックリンクを使用できません。")
             web_dir.mkdir(parents=True, exist_ok=True)
             _make_web_directory_readable(web_dir)
-            # Random O_EXCL temp name: a container cannot pre-plant a symlink for it.
-            _write_site_file(web_dir / "index.html", html_content)
+            index_file = _site_index(web_dir)
+            _write_site_file(index_file, html_content)
             if update_name:
                 rec["display_name"] = page_title
-            _append_log(rec, f"[{clean}] Updated index.html ({len(html_content)} chars)")
+            _append_log(rec, f"[{clean}] Updated {index_file.name} ({len(html_content)} chars)")
             self._save_state()
 
     def get_logs(self, app_name: str, tail: int = 80) -> List[str]:
@@ -1125,11 +1214,13 @@ class ContainerRuntime:
         return items
 
     def export_backup(self) -> Dict[str, Any]:
+        fields = ("name", "display_name", "template_id", "image", "port", "container_port", "extra_ports",
+                  "category", "status", "env", "tailscale_exit_node")
         with self._lock:
             return {
                 "format": "pideck-backup-v1",
                 "exported_at": int(time.time()),
-                "apps": [self._public_record(a) for a in self._state.get("apps", {}).values()],
+                "apps": [{key: app[key] for key in fields if key in app} for app in self.list_apps()],
             }
 
     def install_from_backup(self, item: Dict[str, Any], *, full: bool = False) -> Dict[str, Any]:
@@ -1140,10 +1231,14 @@ class ContainerRuntime:
         if raw_env is not None and not isinstance(raw_env, dict):
             raise ValueError("バックアップの環境変数設定が不正です。")
         env = {
-            str(k): str(v)
+            str(k): "" if not full and v == MASKED_ENV else str(v)
             for k, v in (raw_env or {}).items()
-            if full or str(v) != "••••••••"
         }
+        dns_port = None
+        if tpl_id == "adguard-home":
+            # Older full backups omitted extra_ports when AdGuard always used 5353.
+            dns_port = next((binding["host"] for binding in item.get("extra_ports", [])
+                             if binding.get("container") == 53), 5353 if full else None)
         return self.install_app(
             template_id=tpl_id,
             name=item["name"],
@@ -1153,7 +1248,10 @@ class ContainerRuntime:
             env=env,
             category=item.get("category", "custom"),
             display_name=item.get("display_name"),
-            start=not full or item.get("start", True),
+            dns_port=dns_port,
+            tailscale_exit_node=(item.get("tailscale_exit_node") if not full and tpl_id == "tailscale"
+                                 and (raw_env or {}).get("TS_EXTRA_ARGS") == MASKED_ENV else None),
+            start=item["start"] if full else item.get("status", "running") == "running",
         )
 
     def import_backup(self, payload: Dict[str, Any]) -> Dict[str, Any]:

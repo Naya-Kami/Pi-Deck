@@ -82,13 +82,22 @@ install_from_bundle() (
 )
 
 if [[ "${OS_ID}" == "fedora" || "${OS_ID}" == "rocky" || "${OS_ID}" == "almalinux" ]]; then
+  command -v openssl >/dev/null 2>&1 || dnf install -y openssl
   command -v podman >/dev/null 2>&1 || dnf install -y podman
   dnf install -y avahi nss-mdns 2>/dev/null || true
   systemctl enable --now avahi-daemon 2>/dev/null || true
   systemctl enable --now podman-restart.service 2>/dev/null || true
 elif [[ "${OS_ID}" == "debian" || "${OS_ID}" == "ubuntu" || "${OS_ID}" == "raspbian" ]]; then
   needed=()
-  command -v docker >/dev/null 2>&1 || needed+=(docker.io)
+  command -v openssl >/dev/null 2>&1 || needed+=(openssl)
+  if ! command -v docker >/dev/null 2>&1; then
+    needed+=(docker.io)
+    if [[ "${VERSION_CODENAME:-}" == "trixie" ]]; then
+      needed+=(docker-cli)
+    fi
+  elif [[ "${VERSION_CODENAME:-}" == "trixie" ]] && ! command -v dockerd >/dev/null 2>&1; then
+    needed+=(docker.io)
+  fi
   command -v avahi-daemon >/dev/null 2>&1 || needed+=(avahi-daemon)
   if (( ${#needed[@]} )); then
     repo="${SRC_DIR}/offline/apt"
@@ -139,7 +148,7 @@ if [[ -n "${PREINSTALL_APPS}" || -n "${PIDECK_PASS_VAL}" ]]; then
     --data-dir "${DATA_DIR}" \
     --apps "${PREINSTALL_APPS}" \
     --port "${PORT}" \
-    --ts-hostname "${TS_HOSTNAME_VAL}" || true
+    --ts-hostname "${TS_HOSTNAME_VAL}"
 fi
 
 cat <<SVC > /etc/systemd/system/pideck.service
@@ -185,4 +194,4 @@ if "#cloud-config" in text and "pideck-firstboot.sh" in text:
 PYEOF
 fi
 
-echo "[PiDeck] セットアップ完了。http://$(hostname -s).local:${PORT} でアクセスできます。(ログ: ${LOG_FILE})"
+echo "[PiDeck] セットアップ完了。https://$(hostname -s).local:${PORT} でアクセスできます。(ログ: ${LOG_FILE})"

@@ -210,8 +210,8 @@ class BugfixRegressionTest(unittest.TestCase):
 
             def failing_replace(args, timeout=30):
                 calls.append(args)
-                if args[:3] == ["inspect", "-f", "{{.State.Running}}"]:
-                    return subprocess.CompletedProcess(args, 0, stdout="true\n", stderr="")
+                if args[:3] == ["inspect", "-f", "{{.State.Status}}"]:
+                    return subprocess.CompletedProcess(args, 0, stdout="running\n", stderr="")
                 if args[:2] == ["inspect", "-f"]:
                     return subprocess.CompletedProcess(args, 0, stdout="{}\n", stderr="")
                 if args[0] == "create":
@@ -320,6 +320,7 @@ class BugfixRegressionTest(unittest.TestCase):
             shutil.copyfile(ROOT / "sd_setup_mac_linux.sh", src / "sd_setup_mac_linux.sh")
             shutil.copyfile(ROOT / "sd_card_boot/meta-data", src / "sd_card_boot/meta-data")
             (src / "server.py").write_text("# stub\n", encoding="utf-8")
+            shutil.copyfile(ROOT / "readiness.py", src / "readiness.py")
             check_stub = src / "check-release.sh"
             check_stub.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
             check_stub.chmod(0o755)
@@ -351,7 +352,7 @@ class BugfixRegressionTest(unittest.TestCase):
         # 2. Password-only setup (empty PIDECK_PREINSTALL_APPS) configures auth.json
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp)
-            with patch.object(sys, "argv", ["preinstall.py", "--data-dir", tmp, "--apps", "", "--initial-password", "pw-1234"]):
+            with patch.object(sys, "argv", ["preinstall.py", "--data-dir", tmp, "--apps", "", "--initial-password", "test-first-password"]):
                 preinstall_main()
             auth_cfg = json.loads((data_dir / "auth.json").read_text(encoding="utf-8"))
             self.assertTrue(auth_cfg["enabled"])
@@ -395,7 +396,7 @@ class BugfixRegressionTest(unittest.TestCase):
                 self.assertEqual(st, 200)
                 low_hdrs = {k.lower(): v for k, v in hdrs.items()}
                 self.assertIn("script-src 'self' 'sha256-", low_hdrs.get("content-security-policy", ""))
-                self.assertEqual(low_hdrs.get("referrer-policy"), "no-referrer")
+                self.assertEqual(low_hdrs.get("referrer-policy"), "same-origin")
 
                 # Cross-site fetch rejected on /api/*
                 st, _, _ = raw_call(

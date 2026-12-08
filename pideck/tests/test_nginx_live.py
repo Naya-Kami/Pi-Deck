@@ -62,8 +62,39 @@ class PublishedSiteTest(unittest.TestCase):
                 return info.get("Id") or info["ID"]
 
             try:
-                runtime.deploy_site_zip(name, archive({"index.html": b"before", "old.txt": b"old"}), port)
+                for filename, content in (
+                    ("project/.env.production", "TEST_VALUE=placeholder"),
+                    ("project/.git/config", "test metadata"),
+                    ("assets/sample.txt", "-----BEGIN PRIVATE KEY-----"),
+                ):
+                    with self.assertRaisesRegex(ValueError, filename):
+                        runtime.deploy_site_zip(name, archive({"index.html": "page", filename: content}), port)
+                runtime.deploy_site_zip(name, archive({"index.htm": b"before", "old.txt": b"old"}), port)
                 self.assertEqual(read_page(url), b"before")
+                with self.assertRaisesRegex(ValueError, ".env"):
+                    runtime.update_site_zip(name, archive({"index.html": "replacement", ".env": "placeholder"}))
+                self.assertEqual(read_page(url), b"before")
+                web = runtime.apps_dir / name / "html"
+                (web / ".env").write_text("legacy placeholder")
+                runtime.protect_existing_sites()
+                self.assertFalse((web / ".env").exists())
+                kept, = (Path(tmp) / "site-quarantine").glob("*/.env")
+                self.assertEqual(kept.read_text(), "legacy placeholder")
+                with self.assertRaisesRegex(ValueError, "秘密鍵"):
+                    runtime.save_site_html(name, "test page with -----BEGIN PRIVATE KEY-----")
+                self.assertEqual(read_page(url), b"before")
+                runtime.save_site_html(name, "edited original")
+                with self.assertRaisesRegex(ValueError, "index.html"):
+                    runtime.update_site_zip(name, archive({"site.css": b"body {}"}))
+                for invalid in (
+                    {"one/index.html": "one", "two/index.html": "two"},
+                    {"package.json": '{"scripts":{"build":"vite build"}}', "index.html": "dev"},
+                ):
+                    with self.assertRaises(ValueError):
+                        runtime.update_site_zip(name, archive(invalid))
+                self.assertEqual(read_page(url + "/index.htm"), b"edited original")
+                self.assertEqual(read_page(url), b"edited original")
+                self.assertEqual(read_page(url + "/old.txt"), b"old")
                 original_id = container_id()
                 updated = archive({"index.html": b"after", "assets/site.css": b"body {}"})
                 runtime.update_site_zip(name, updated)
@@ -96,10 +127,23 @@ class PublishedSiteTest(unittest.TestCase):
                     self.assertEqual(container_id(), before_failure)
                 self.assertEqual(read_page(url), b"edited")
 
+                runtime.control_app(name, "stop")
+                with socket.socket() as available:
+                    available.bind(("127.0.0.1", 0))
+                    new_port = available.getsockname()[1]
+                stopped = runtime.reconfigure_app(name, port=new_port)
+                self.assertEqual(stopped["status"], "stopped")
+                self.assertNotEqual(runtime._live_container_status(name), "running")
+                url = f"http://127.0.0.1:{new_port}"
+                runtime.control_app(name, "start")
+                self.assertEqual(read_page(url), b"edited")
+
                 # Export while Nginx is running, then restore to a separate
                 # data directory as on a replacement SD card.
                 data = io.BytesIO()
-                write_backup(runtime, data)
+                # Exercise the same engine copy used for container-owned volumes.
+                with patch("backup._readable_tree", return_value=False):
+                    write_backup(runtime, data)
                 self.assertEqual(read_page(url), b"edited")
                 runtime.control_app(name, "remove")
                 destination = ContainerRuntime(Path(tmp) / "replacement")
