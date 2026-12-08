@@ -303,5 +303,30 @@
     "file": "avahi-daemon_0.8-16_arm64.deb",
     "url": "https://deb.debian.org/debian/pool/main/a/avahi/avahi-daemon_0.8-16_arm64.deb",
     "sha256": "c88a5d29eefafecdfe52f1357898e0f44e9c0b0a88b62df8311fe3c836b836cd"
+  },
+  {
+    "file": "libzstd1_1.5.7+dfsg-1_arm64.deb",
+    "url": "https://deb.debian.org/debian/pool/main/libz/libzstd/libzstd1_1.5.7+dfsg-1_arm64.deb",
+    "sha256": "924540bd59fdbfa77a0604360efdaca54411a43daf11c7e002a3c64791b67448"
+  },
+  {
+    "file": "libssl3t64_3.5.9-1~deb13u1_arm64.deb",
+    "url": "https://deb.debian.org/debian/pool/main/o/openssl/libssl3t64_3.5.9-1~deb13u1_arm64.deb",
+    "sha256": "18edc2b123e8e81efcc14ea5502454b4505285aa9d3325c22315e9304acb25ca"
+  },
+  {
+    "file": "openssl_3.5.9-1~deb13u1_arm64.deb",
+    "url": "https://deb.debian.org/debian/pool/main/o/openssl/openssl_3.5.9-1~deb13u1_arm64.deb",
+    "sha256": "fe9c979716871f260fa50a920298036896677dd0a74a34c5589c18635cdef4b5"
+  },
+  {
+    "file": "openssl-provider-legacy_3.5.9-1~deb13u1_arm64.deb",
+    "url": "https://deb.debian.org/debian/pool/main/o/openssl/openssl-provider-legacy_3.5.9-1~deb13u1_arm64.deb",
+    "sha256": "007165f42b5cecf71674a047480f96035e290c2f0c5102030cb186481bb8dc84"
+  },
+  {
+    "file": "zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_arm64.deb",
+    "url": "https://deb.debian.org/debian/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_arm64.deb",
+    "sha256": "0e41b3d7ad8ad7fcd36dd4d61ca91a70018478fc4af652e044f4be770784ddff"
   }
 ]

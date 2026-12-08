@@ -2,6 +2,10 @@
 
 import base64
 import io
+import hashlib
+import secrets
+import subprocess
+import tarfile
 import os
 import shutil
 import socket
@@ -55,16 +59,23 @@ class LiveBrowserTest(unittest.TestCase):
         site_name = "site-" + unique
         executable = os.environ.get("PIDECK_TEST_CHROMIUM") or shutil.which("chromium")
         with tempfile.TemporaryDirectory() as folder:
-            with create_server("127.0.0.1", 0, Path(folder)) as server:
+            with create_server("0.0.0.0", 0, Path(folder)) as server:
                 if server.runtime.engine == "unavailable":
                     self.skipTest("Docker or Podman is required")
+                password = secrets.token_urlsafe(24)
+                server.auth.set_password(password)
+                public_key = subprocess.check_output(["openssl", "x509", "-in", str(Path(folder) / "tls/server.crt"), "-pubkey", "-noout"])
+                der = subprocess.check_output(["openssl", "pkey", "-pubin", "-outform", "DER"], input=public_key)
+                pin = base64.b64encode(hashlib.sha256(der).digest()).decode()
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
                 try:
                     with sync_playwright() as driver:
-                        browser = driver.chromium.launch(executable_path=executable)
+                        browser = driver.chromium.launch(executable_path=executable, args=["--ignore-certificate-errors-spki-list=" + pin])
                         page = browser.new_page()
-                        page.goto(f"http://127.0.0.1:{server.server_port}/")
+                        page.goto(f"https://127.0.0.1:{server.server_port}/")
+                        page.locator("#loginPassword").fill(password)
+                        page.locator('[data-action="submit-login"]').click()
                         self.exercise_dashboard(page, unique, site_name)
                         browser.close()
                 finally:
@@ -127,7 +138,11 @@ class LiveBrowserTest(unittest.TestCase):
         }))
         page.locator("#zipSiteName").fill(site_name.removeprefix("site-"))
         page.locator("#zipSitePort").fill(str(web_port))
-        action("submit-zip-deploy").click()
+        with page.expect_request(f"http://127.0.0.1:{web_port}/") as public_request:
+            action("submit-zip-deploy").click()
+        public_headers = public_request.value.all_headers()
+        self.assertNotIn("cookie", public_headers)
+        self.assertNotIn("authorization", public_headers)
         expect(page).to_have_url(f"http://127.0.0.1:{web_port}/", timeout=20000)
         expect(page.get_by_role("heading", name="ZIP のページ")).to_have_css("color", "rgb(12, 34, 56)")
         expect(page).to_have_title("ZIP ready")
@@ -164,6 +179,12 @@ class LiveBrowserTest(unittest.TestCase):
         page.keyboard.press("Escape")
 
         nav("settings")
+        action("export-data-backup").click()
+        with page.expect_download(timeout=60000) as download:
+            page.get_by_role("button", name="バックアップを作成").click()
+        with tarfile.open(download.value.path()) as backup:
+            self.assertIn("manifest.json", backup.getnames())
+        page.keyboard.press("Escape")
         action("check-readiness").click()
         expect(page.locator("#readinessResults")).to_contain_text("配布ファイル")
 

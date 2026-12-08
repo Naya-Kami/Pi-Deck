@@ -73,4 +73,4 @@ runcmd:
 UD
 
 sync 2>/dev/null || true
-echo "完了しました！SDカードを安全に取り外して Raspberry Pi を起動し、インストール後に http://pideck.local:8090 を開いてください。"
+echo "完了しました！SDカードを安全に取り外して Raspberry Pi を起動し、インストール後に https://pideck.local:8090 を開いてください。"

@@ -396,7 +396,7 @@ class BugfixRegressionTest(unittest.TestCase):
                 self.assertEqual(st, 200)
                 low_hdrs = {k.lower(): v for k, v in hdrs.items()}
                 self.assertIn("script-src 'self' 'sha256-", low_hdrs.get("content-security-policy", ""))
-                self.assertEqual(low_hdrs.get("referrer-policy"), "no-referrer")
+                self.assertEqual(low_hdrs.get("referrer-policy"), "same-origin")
 
                 # Cross-site fetch rejected on /api/*
                 st, _, _ = raw_call(

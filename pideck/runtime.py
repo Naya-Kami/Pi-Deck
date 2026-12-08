@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set
 from urllib.parse import urlsplit
 
+from public_files import contains_private_key, private_name, quarantine_old_files
 from catalog import get_app_template, is_trusted_image
 from readiness import load_bundled_image
 from site_page import PageChanged, legacy_starter, page_fields, render_page, revision
@@ -268,6 +269,14 @@ class ContainerRuntime:
         self.selinux_enforcing = self._detect_selinux()
         self.engine = self._detect_engine()
         self._state: Dict[str, Any] = self._load_state()
+
+    def protect_existing_sites(self) -> None:
+        for record in self._state["apps"].values():
+            template = get_app_template(record.get("template_id")) or {}
+            web_sub = template.get("editable_web_sub")
+            if web_sub:
+                name = sanitize_name(record["name"])
+                quarantine_old_files(self.apps_dir / name / web_sub, self.data_dir, name)
 
     @staticmethod
     def _detect_selinux() -> bool:
@@ -656,6 +665,8 @@ class ContainerRuntime:
                 if web_dir.is_symlink():
                     raise ValueError("公開ディレクトリにはシンボリックリンクを使用できません。")
                 web_dir.mkdir(parents=True, exist_ok=True)
+                if tpl and tpl.get("editable_web_sub"):
+                    quarantine_old_files(web_dir, self.data_dir, app_name)
                 _make_web_directory_readable(web_dir)
                 index_file = web_dir / "index.html"
                 if static_html is None and not os.path.lexists(index_file) and not os.path.lexists(web_dir / "index.htm"):
@@ -964,6 +975,10 @@ class ContainerRuntime:
 
                 members.append((Path(*rel_parts), info))
 
+            for path, _ in members:
+                if any(private_name(part) for part in path.parts):
+                    raise ValueError(f"非公開ファイルを ZIP から取り除いてください: {path}")
+
             if target_dir.is_symlink():
                 raise ValueError("公開ディレクトリにはシンボリックリンクを使用できません。")
             target_dir.mkdir(parents=True, exist_ok=True)
@@ -996,6 +1011,10 @@ class ContainerRuntime:
                     except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError) as exc:
                         raise ValueError("ZIP ファイルの展開に失敗しました（破損またはパスワード保護されています）。") from exc
                 # Only the public files leave this private staging directory.
+                for path, _ in members:
+                    with (incoming / path).open("rb") as stream:
+                        if contains_private_key(stream):
+                            raise ValueError(f"秘密鍵を含むファイルを ZIP から取り除いてください: {path}")
                 public = _zip_public_root(incoming)
                 for entry in public.rglob("*"):
                     entry.chmod(0o755 if entry.is_dir() else 0o644)

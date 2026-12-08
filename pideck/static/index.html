@@ -851,7 +851,7 @@
           <div class="settings-row" style="flex-wrap:wrap;">
             <div>
               <div class="settings-label">スマホのブラウザから開く URL</div>
-              <div class="settings-hint" id="mobileAccessHint">自宅Wi-Fi: http://pideck.local:8090 ／ iPhone Safariの共有ボタン「ホーム画面に追加」でアプリのように全画面表示できます</div>
+              <div class="settings-hint" id="mobileAccessHint">自宅Wi-Fi: https://pideck.local:8090 ／ iPhone Safariの共有ボタン「ホーム画面に追加」でアプリのように全画面表示できます</div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn btn-soft btn-sm" id="settingsLanCopy" data-action="copy-lan-url" disabled>自宅URLコピー</button>
@@ -999,9 +999,13 @@ function syncThemeIcon() {
 }
 
 async function apiFetch(path, options = {}) {
-  const resp = await fetch(path, {
+  const url = new URL(path, location.origin);
+  if (url.origin !== location.origin) throw new Error("管理 API の URL が不正です。");
+  const token = sessionStorage.getItem("pideck-session");
+  const resp = await fetch(url, {
     ...options,
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    mode: "same-origin", credentials: "omit", redirect: "error",
+    headers: { "Content-Type": "application/json", ...(options.headers || {}), ...(token ? { Authorization: "Bearer " + token } : {}) },
   });
   const data = await resp.json().catch(() => ({}));
   if (resp.status === 401) {
@@ -1094,7 +1098,7 @@ function renderSystem() {
   `;
 
   document.getElementById("vpnAccessHint").textContent = localOnly ? "本体からの接続専用で起動しています。" : m.tailscale_host?.connected
-    ? `接続中: http://${m.tailscale_host.ip}:${sys.server.port} から外出先アクセス可能です。`
+    ? `接続中: https://${m.tailscale_host.ip}:${sys.server.port} から外出先アクセス可能です。`
     : "Pi 本体の Tailscale を接続すると、管理画面を開くための Tailscale IP が表示されます。";
 
   document.getElementById("engineHelp").classList.toggle("hidden", rt.engine !== "unavailable");
@@ -1134,10 +1138,10 @@ function renderSystem() {
   if (lockBtn) lockBtn.classList.toggle("hidden", !STATE.authEnabled);
   const mobileHint = document.getElementById("mobileAccessHint");
   if (mobileHint) {
-    const tsPart = m.tailscale_host?.connected ? ` ／ 外出先(Tailscale): http://${m.tailscale_host.ip}:${sys.server.port}` : " ／ 外出先用 URL は Pi 本体の Tailscale 接続後に表示";
+    const tsPart = m.tailscale_host?.connected ? ` ／ 外出先(Tailscale): https://${m.tailscale_host.ip}:${sys.server.port}` : " ／ 外出先用 URL は Pi 本体の Tailscale 接続後に表示";
     const shortHost = (m.hostname || "pideck").split(".")[0] || "pideck";
-    const localName = `http://${shortHost}.local:${sys.server.port}`;
-    mobileHint.textContent = localOnly ? `本体のブラウザで http://127.0.0.1:${sys.server.port} を開いてください。` : `自宅Wi-Fi: ${lanUrl ? `${lanUrl} (または ${localName})` : localName}${tsPart}`;
+    const localName = `https://${shortHost}.local:${sys.server.port}`;
+    mobileHint.textContent = localOnly ? `本体のブラウザで ${location.protocol}//127.0.0.1:${sys.server.port} を開いてください。` : `自宅Wi-Fi: ${lanUrl ? `${lanUrl} (または ${localName})` : localName}${tsPart}`;
   }
 
   document.getElementById("runtimeSettingsList").innerHTML = `
@@ -1155,7 +1159,7 @@ function getLanUrl() {
   const isLoopbackBind = !host || host === "127.0.0.1" || host === "localhost" || host === "::1";
   if (isLoopbackBind) return null;
   const ip = host === "0.0.0.0" || host === "::" ? STATE.system?.metrics?.lan_ip : host;
-  return ip && !ip.startsWith("127.") ? `http://${ip}:${port}` : null;
+  return ip && !ip.startsWith("127.") ? `https://${ip}:${port}` : null;
 }
 
 function appUrl(app) {
@@ -2104,8 +2108,10 @@ function openAuthConfigModal() {
 async function saveAuthConfig(enabled) {
   const password = enabled ? document.getElementById("newAuthPass").value : "";
   try {
-    await apiFetch("/api/auth/configure", { method: "POST", body: JSON.stringify({ enabled, password }) });
+    const result = await apiFetch("/api/auth/configure", { method: "POST", body: JSON.stringify({ enabled, password }) });
     closeModal();
+    if (enabled) sessionStorage.setItem("pideck-session", result.token);
+    else sessionStorage.removeItem("pideck-session");
     showToast(enabled ? "ダッシュボードをロックしました" : "ロックを無効にしました", "success");
     await refreshAll(false);
   } catch (err) { showToast(err.message, "error"); }
@@ -2114,7 +2120,8 @@ async function saveAuthConfig(enabled) {
 async function submitLogin() {
   const password = document.getElementById("loginPassword").value;
   try {
-    await apiFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) });
+    const result = await apiFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) });
+    sessionStorage.setItem("pideck-session", result.token);
     document.getElementById("loginBackdrop").classList.remove("open");
     document.getElementById("initialSetupHint").classList.add("hidden");
     document.getElementById("loginPassword").value = "";
@@ -2140,7 +2147,8 @@ async function exportBackup() {
 function openDataBackup() {
   openModal("アプリと保存データのバックアップ", `
     <p>稼働中のコンテナはデータのコピー中だけ順番に停止します。アプリのキーや保存データを含むため、ファイルは安全な場所に保存してください。</p>
-    <form class="modal-actions" method="post" action="/api/backup/data">
+    <form class="modal-actions" method="post" action="/api/backup/data" autocomplete="off">
+      <input type="hidden" name="session" value="${escapeHtml(sessionStorage.getItem("pideck-session") || "")}">
       <button type="button" class="btn btn-soft" data-action="close-modal">キャンセル</button>
       <button type="submit" class="btn btn-primary">バックアップを作成</button>
     </form>
@@ -2350,6 +2358,7 @@ document.addEventListener("click", (ev) => {
   else if (act === "open-auth-config") openAuthConfigModal();
   else if (act === "lock-now") {
     apiFetch("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {}).finally(() => {
+      sessionStorage.removeItem("pideck-session");
       document.getElementById("loginBackdrop").classList.add("open");
       document.getElementById("loginPassword")?.focus();
       showToast("画面をロックしました", "info");
@@ -2364,7 +2373,7 @@ document.addEventListener("click", (ev) => {
     const port = (STATE.system && STATE.system.server && STATE.system.server.port) || 8090;
     const tsIp = STATE.system?.metrics?.tailscale_host?.ip;
     if (!tsIp) { showToast("Pi 本体の Tailscale が未接続です", "error"); }
-    else { copyText(`http://${tsIp}:${port}`).then(ok => showToast(ok ? "外出先(Tailscale)用URLをコピーしました" : "コピーに失敗しました", ok ? "success" : "error")); }
+    else { copyText(`https://${tsIp}:${port}`).then(ok => showToast(ok ? "外出先(Tailscale)用URLをコピーしました" : "コピーに失敗しました", ok ? "success" : "error")); }
   }
   else if (act === "save-auth") saveAuthConfig(btn.dataset.enable === "1");
   else if (act === "submit-login") submitLogin();

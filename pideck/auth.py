@@ -2,7 +2,7 @@
 """
 PiDeck Optional Local Passcode / Password Authentication (v1.2).
 Thread-safe PBKDF2-HMAC-SHA256 + random salt + atomic config writes +
-HttpOnly sessions + per-IP brute-force rate limiting.
+bearer sessions + per-IP brute-force rate limiting.
 """
 
 import hashlib

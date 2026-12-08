@@ -53,6 +53,14 @@ else
   fi
 fi
 
+if ! command -v openssl >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1; then
+    sudo apt-get update && sudo apt-get install -y openssl
+  else
+    sudo dnf install -y openssl
+  fi
+fi
+
 # Ensure rootless Podman containers auto-restart after Raspberry Pi reboot on Fedora
 if command -v podman >/dev/null 2>&1; then
   systemctl --user enable --now podman-restart.service 2>/dev/null || true
@@ -105,5 +113,5 @@ LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo ""
 echo "=============================================="
 echo "  インストールが完了しました！"
-echo "  ブラウザで開く: http://${LAN_IP:-localhost}:${PORT}"
+echo "  ブラウザで開く: https://${LAN_IP:-localhost}:${PORT}"
 echo "=============================================="

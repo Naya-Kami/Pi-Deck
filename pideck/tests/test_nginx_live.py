@@ -62,8 +62,24 @@ class PublishedSiteTest(unittest.TestCase):
                 return info.get("Id") or info["ID"]
 
             try:
+                for filename, content in (
+                    ("project/.env.production", "TEST_VALUE=placeholder"),
+                    ("project/.git/config", "test metadata"),
+                    ("assets/sample.txt", "-----BEGIN PRIVATE KEY-----"),
+                ):
+                    with self.assertRaisesRegex(ValueError, filename):
+                        runtime.deploy_site_zip(name, archive({"index.html": "page", filename: content}), port)
                 runtime.deploy_site_zip(name, archive({"index.htm": b"before", "old.txt": b"old"}), port)
                 self.assertEqual(read_page(url), b"before")
+                with self.assertRaisesRegex(ValueError, ".env"):
+                    runtime.update_site_zip(name, archive({"index.html": "replacement", ".env": "placeholder"}))
+                self.assertEqual(read_page(url), b"before")
+                web = runtime.apps_dir / name / "html"
+                (web / ".env").write_text("legacy placeholder")
+                runtime.protect_existing_sites()
+                self.assertFalse((web / ".env").exists())
+                kept, = (Path(tmp) / "site-quarantine").glob("*/.env")
+                self.assertEqual(kept.read_text(), "legacy placeholder")
                 runtime.save_site_html(name, "edited original")
                 with self.assertRaisesRegex(ValueError, "index.html"):
                     runtime.update_site_zip(name, archive({"site.css": b"body {}"}))
