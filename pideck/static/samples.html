@@ -22,25 +22,61 @@ button:disabled { opacity: .5; cursor: default; }
 .actions button { flex: 1 0 40%; }
 #sampleMessage { margin: 1.25rem 0; font-size: 1.05rem; font-weight: 600; }
 #loginError { color: #af2518; margin: .7rem 0 0; }
+#appZipPanel h2 { margin: 0 0 .6rem; font-size: 1.1rem; }
+#appZipPanel h2:not(:first-child) { margin-top: 1.25rem; }
+#appZipFile { padding: .55rem; min-width: 0; font-size: .94rem; }
+#appZipOwnership { width: 1.2rem; height: 1.2rem; min-height: 0; margin: .2rem 0; flex: none; }
+#appZipPanel label { display: flex; gap: .55rem; align-items: start; margin: .7rem 0; }
+#appZipPanel dl { margin: 0 0 .7rem; border-left: 3px solid #6599d6; padding-left: .8rem; }
+#appZipPanel dt { font-size: .87rem; }
+#appZipPanel dd { font-weight: 650; overflow-wrap: anywhere; margin: 0 0 .45rem; }
+#appZipPanel small { margin: .6rem 0; }
+#appZipUpload, #appZipPreview { width: 100%; }
+#appZipPreview { margin-top: .75rem; padding: .65rem; text-align: center; border-radius: .65rem; font-weight: 650; }
+#appZipPreview:not([hidden]) { display: block; }
+#appZipMessage { font-weight: 600; }
+#appZipMessage[data-error] { color: #af2518; }
 small { display: block; margin: 1.2rem 0 0; }
 @media (prefers-color-scheme: dark) {
   :root { color: #e4ecf8; background: #101520; }
   section, form { background: #1c2638; border-color: #354561; }
-  #loginError { color: #ff9e99; }
+  #loginError, #appZipMessage[data-error] { color: #ff9e99; }
 }
 </style>
 </head>
 <body>
 <header><strong>PiDeck / 本体限定</strong><button id="lockNowBtn" hidden>ロック</button></header>
 <main>
-<h1>動的サンプル</h1>
-<p>固定のカウンターで Docker の動作を試します。通常の管理画面とは別の試作専用ページです。</p>
+<h1 id="trialHeading">PiDeck の試作</h1>
+<p id="trialIntro">通常の管理画面とは別の、本体専用の試作ページです。</p>
 <form id="loginForm">
   <label for="loginPassword">試作用パスワード</label>
   <input id="loginPassword" required type="password" autocomplete="current-password">
   <button class="primary" type="submit" id="loginBtn">ログイン</button>
   <p id="loginError" role="alert"></p>
 </form>
+<section id="appZipPanel" hidden aria-label="ZIP アプリの試用">
+  <h2>1. 自作の ZIP を選ぶ</h2>
+  <small>ZIP は 25 MiB、展開後は 50 MiB、合計 500 項目まで。パスワードや API キーなどの秘密情報は含めないでください。</small>
+  <input type="file" id="appZipFile" accept=".zip,application/zip" aria-label="アプリの ZIP">
+  <button class="primary" id="appZipUpload" disabled>ZIP を確認する</button>
+  <h2>2. 自動判定を確認</h2>
+  <dl>
+    <dt>見つかったファイルの種類</dt><dd id="appZipLanguages">未確認</dd>
+    <dt>実行方法</dt><dd id="appZipRuntime">未判定</dd>
+  </dl>
+  <p id="appZipMessage" role="status"></p>
+  <small>ブラウザー用の JavaScript は Node.js とは別です。動的アプリには Linux 本体の Docker と対応イメージが必要です。フレームワークや追加ライブラリの自動導入はしません。</small>
+  <h2>3. この本体で試す</h2>
+  <label><input type="checkbox" id="appZipOwnership" disabled>自分で作成し、内容を確認した ZIP です。</label>
+  <div class="row actions">
+    <button class="primary" id="appZipStart" disabled>起動</button>
+    <button id="appZipStop" disabled>停止</button>
+    <button id="appZipStatus" disabled>状態を確認</button>
+  </div>
+  <a class="primary" id="appZipPreview" hidden target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">プレビューを開く ↗</a>
+  <small>外部には公開しません。終了や差し替えの前に「停止」を押してください。ロックやタブを閉じるだけでは停止しません。</small>
+</section>
 <section id="samplePanel" hidden aria-label="カウンター">
   <div class="row"><label for="sampleLanguage">言語</label>
     <select id="sampleLanguage">
@@ -78,26 +114,39 @@ function session(value, reason = "") {
   active = null;
   busy = false;
   form.hidden = !!token;
-  lock.hidden = panel.hidden = !token;
+  lock.hidden = !token;
+  panel.hidden = true;
+  resetZip();
+  titleForTrial("PiDeck の試作", "通常の管理画面とは別の、本体専用の試作ページです。");
   login.disabled = false;
   password.value = message.textContent = "";
   error.textContent = reason;
   buttons.forEach(button => { button.disabled = true; });
-  if (token) sampleRequest("status");
+  if (token) zipRequest("status", true);
   else password.focus();
 }
 
-async function post(path, data, bearer) {
+function post(path, data, bearer) {
+  return request(path, "POST", JSON.stringify(data), bearer);
+}
+
+async function request(path, method, body, bearer, zip = false) {
+  const attempt = epoch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 35000);
   try {
     const response = await fetch(path, {
-      method: "POST", mode: "same-origin", credentials: "omit", redirect: "error",
-      headers: { "Content-Type": "application/json", ...(bearer ? { Authorization: "Bearer " + bearer } : {}) },
-      body: JSON.stringify(data), signal: controller.signal
+      method, mode: "same-origin", credentials: "omit", redirect: "error",
+      headers: { "Content-Type": body instanceof File ? "application/zip" : "application/json", ...(bearer ? { Authorization: "Bearer " + bearer } : {}) },
+      body, signal: controller.signal
     });
+    if (response.status === 401 && bearer && bearer === token && attempt === epoch) {
+      session(null, "もう一度ログインしてください。");
+      throw new Error("認証が必要です。");
+    }
+    if (zip && method === "GET" && response.status === 404) return null;
     const result = await response.json();
-    if (response.status === 401 && bearer && bearer === token) session(null, "もう一度ログインしてください。");
+    if (zip && !response.ok) return { ...result, ok: false };
     if (!response.ok || result.ok !== true) throw new Error(result.error || "応答を確認できません。");
     return result;
   } finally {
@@ -169,6 +218,133 @@ async function sampleRequest(action) {
 }
 buttons.forEach(button => button.addEventListener("click", () => sampleRequest(button.dataset.step)));
 select.addEventListener("change", () => sampleRequest("status"));
+const zipPanel = document.getElementById("appZipPanel");
+const zipFile = document.getElementById("appZipFile");
+const zipOwn = document.getElementById("appZipOwnership");
+const zipUpload = document.getElementById("appZipUpload");
+const zipStart = document.getElementById("appZipStart");
+const zipStop = document.getElementById("appZipStop");
+const zipStatus = document.getElementById("appZipStatus");
+const zipPreview = document.getElementById("appZipPreview");
+const zipMessage = document.getElementById("appZipMessage");
+const zipLanguages = document.getElementById("appZipLanguages");
+const zipRuntime = document.getElementById("appZipRuntime");
+const runtimes = new Map([["static", "静的サイト（ブラウザーのみ）"], ["node", "Node.js"], ["typescript", "TypeScript（Node.js）"],
+  ["python", "Python"], ["php", "PHP"], ["ruby", "Ruby"], ["perl", "Perl"]]);
+let zipBusy = false, zipRunning = false, zipReady = false;
+
+function titleForTrial(title, intro) {
+  document.title = title + " | PiDeck";
+  document.getElementById("trialHeading").textContent = title;
+  document.getElementById("trialIntro").textContent = intro;
+}
+
+function clearPreview() {
+  zipPreview.hidden = true;
+  zipPreview.removeAttribute("href");
+}
+
+function resetZip() {
+  zipPanel.hidden = true;
+  zipBusy = zipRunning = zipReady = zipOwn.checked = false;
+  zipFile.value = zipMessage.textContent = "";
+  zipLanguages.textContent = "未確認";
+  zipRuntime.textContent = "未判定";
+  clearPreview();
+  updateZipControls();
+}
+
+function updateZipControls() {
+  const file = zipFile.files[0];
+  zipFile.disabled = zipBusy || zipRunning;
+  zipUpload.disabled = zipFile.disabled || !file || !/\.zip$/i.test(file.name) || file.size < 1 || file.size > 25 * 1024 * 1024;
+  zipOwn.disabled = zipBusy || zipRunning || !zipReady || !!file;
+  zipStart.disabled = zipOwn.disabled || !zipOwn.checked;
+  zipStop.disabled = zipBusy || !zipRunning;
+  zipStatus.disabled = zipBusy;
+}
+
+function zipNotice(text, failed = false) {
+  zipMessage.toggleAttribute("data-error", failed);
+  zipMessage.textContent = text;
+}
+
+function showPreview(value) {
+  if (typeof value !== "string" || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/$/.test(value)) return false;
+  let url;
+  try { url = new URL(value); } catch { return false; }
+  if (!url.port || url.port === location.port || url.origin === location.origin) return false;
+  zipPreview.href = url.href;
+  zipPreview.hidden = false;
+  return true;
+}
+
+async function zipRequest(action, discover = false) {
+  if (zipBusy || !token) return;
+  if ((action === "start" && zipStart.disabled) || (action === "upload" && zipUpload.disabled)) return;
+  const attempt = epoch;
+  const file = zipFile.files[0];
+  zipBusy = true;
+  zipOwn.checked = false;
+  clearPreview();
+  updateZipControls();
+  zipNotice(action === "upload" ? "ZIP を確認しています…" : "確認中…");
+  try {
+    const reply = await request(action === "upload" ? "/api/app-zip/upload" : "/api/app-zip",
+      action === "status" ? "GET" : "POST", action === "upload" ? file :
+      action === "status" ? undefined : JSON.stringify({ action }), token, true);
+    if (attempt !== epoch) return;
+    if (discover && reply === null) {
+      titleForTrial("動的サンプル", "固定のカウンターで Docker の動作を試します。通常の管理画面とは別の試作専用ページです。");
+      panel.hidden = false;
+      sampleRequest("status");
+      return;
+    }
+    if (!reply) throw new Error("この機能を利用できません。");
+    titleForTrial("ZIP アプリを試す", "ZIP を 1 つ送ると、ファイルの種類と実行方法を自動で確認します。確認だけでは起動しません。");
+    zipPanel.hidden = false;
+    const detected = Array.isArray(reply.detected_languages) ? reply.detected_languages : [];
+    zipLanguages.textContent = detected.join("、") || "未検出";
+    zipRuntime.textContent = runtimes.get(reply.runtime) || "未判定";
+    zipReady = reply.ok && reply.ready === true && runtimes.has(reply.runtime);
+    if (typeof reply.running === "boolean") zipRunning = reply.running;
+    if (!reply.ok || (reply.runtime !== null && !runtimes.has(reply.runtime))) {
+      throw new Error(reply.error || reply.message || "実行方法を特定できません。サーバー側の入口を 1 つにしてください。");
+    }
+    if (action === "upload") zipFile.value = "";
+    if (zipRunning && !showPreview(reply.preview_url)) {
+      throw new Error("起動中ですが、プレビュー先を確認できません。");
+    }
+    const hint = zipRunning ? "起動中です。" : zipReady ? "停止中です。内容を確認して起動できます。" :
+      detected.length ? "実行方法を判定できません。対応するサーバーの入口を 1 つにしてください。" : "ZIP を選んでください。";
+    zipNotice(reply.message || hint);
+  } catch (err) {
+    if (attempt !== epoch) return;
+    zipReady = false;
+    if (zipPanel.hidden) {
+      session(null, "モードを確認できませんでした。もう一度ログインしてください。");
+      return;
+    }
+    zipNotice(err.name === "AbortError" ? "応答を確認できません。「状態を確認」を押してください。" : err.message, true);
+  } finally {
+    if (attempt === epoch) {
+      zipBusy = false;
+      updateZipControls();
+    }
+  }
+}
+
+zipFile.addEventListener("change", () => {
+  zipOwn.checked = false;
+  updateZipControls();
+  zipNotice(zipUpload.disabled ? "25 MiB 以下の空でない ZIP を選んでください。" :
+    zipReady ? "今の ZIP と差し替えます。確認後に起動してください。" : "選んだ ZIP を送って内容を確認してください。", zipUpload.disabled);
+});
+zipOwn.addEventListener("change", updateZipControls);
+zipUpload.addEventListener("click", () => zipRequest("upload"));
+zipStart.addEventListener("click", () => zipRequest("start"));
+zipStop.addEventListener("click", () => zipRequest("stop"));
+zipStatus.addEventListener("click", () => zipRequest("status"));
 session(null);
 </script>
 </body>

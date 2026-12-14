@@ -1,0 +1,8 @@
+* { box-sizing: border-box; }
+body { font: 1rem/1.7 system-ui, sans-serif; background: #edf4f2; color: #122d32; padding: 1rem; margin: 0; }
+main { max-width: 30rem; margin: 9vh auto; padding: clamp(1rem, 5vw, 2rem); background: white; border: 1px solid #ccdedc; border-radius: 1.4rem; }
+.brand { color: #166158; font-weight: bold; }
+h1 { font-size: clamp(1.4rem, 6vw, 2rem); letter-spacing: -.04em; }
+button { background: #08655e; color: white; padding: .7rem 1.4rem; font: inherit; font-weight: bold; border-radius: .8rem; border: 0; cursor: pointer; }
+button:disabled { opacity: .6; }
+#reply { background: #eef8f4; padding: .8rem 1rem; border-radius: .7rem; overflow-wrap: anywhere; }

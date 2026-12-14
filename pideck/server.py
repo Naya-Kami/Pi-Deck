@@ -98,6 +98,7 @@ class PiDeckServer(ThreadingHTTPServer):
     daemon_threads = False
     registry_guard = None
     samples = None
+    app_zip = None
     terminate_requested = False
 
     def service_actions(self):
@@ -111,6 +112,8 @@ class PiDeckServer(ThreadingHTTPServer):
             super().server_close()
         finally:
             try:
+                if self.app_zip is not None:
+                    self.app_zip.close()
                 if self.samples is not None:
                     self.samples.close()
             finally:
@@ -356,8 +359,10 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             return
 
         if self.server.trial:
+            if path == "/api/app-zip":
+                return self._app_zip(path)
             if path == "/api/health":
-                return self._send_json({"ok": True, "mode": "dynamic-samples"})
+                return self._send_json({"ok": True, "mode": "zip-preview" if self.server.app_zip else "dynamic-samples"})
             # The trial page needs no metrics, catalog, backup or ordinary app API.
             if path != "/api/auth/status":
                 return self._send_json({"error": "Not found"}, status=404)
@@ -378,6 +383,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                 {
                     "enabled": self.server.auth.enabled,
                     "authenticated": self._is_authenticated(),
+                    **({"zip_preview": True} if self.server.app_zip is not None else {}),
                     "setup_required": self.server.auth.setup_required,
                 }
             )
@@ -487,6 +493,48 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                 and len(self.headers.get_all("Host", [])) == 1
                 and len(self.headers.get_all("Authorization", [])) <= 1)
 
+    def _app_zip(self, path):
+        server = self.server
+        if not server.trial or server.app_zip is None:
+            return self._send_json({"error": "ZIP プレビューは無効です。"}, status=404)
+        if len(self.headers.get_all("Authorization", [])) != 1 or not self._is_authenticated():
+            return self._send_json({"error": "ログインが必要です。"}, status=401)
+        from app_zip import InvalidArchive, MAX_ZIP, content_length
+        token = self._get_session_token()
+
+        def authorized():
+            return server.auth.enabled and server.auth.validate_session(token)
+
+        def failure(status, message, detected=()):
+            self._send_json({"ok": False, "ready": False, "running": False,
+                             "runtime": None, "detected_languages": list(detected),
+                             "preview_url": None, "message": message, "error": message}, status=status)
+
+        try:
+            if self.command == "GET":
+                result = server.app_zip.request("status", authorized)
+            elif path == "/api/app-zip/upload":
+                length = content_length(self.headers, "application/zip", MAX_ZIP)
+                self.connection.settimeout(30)
+                result = server.app_zip.request("upload", authorized, self.rfile, length)
+            else:
+                content_length(self.headers, "application/json", 256)
+                data = self._read_json_body()
+                if set(data) != {"action"} or data["action"] not in ("start", "stop"):
+                    raise ValueError
+                result = server.app_zip.request(data["action"], authorized)
+        except InvalidArchive as exc:
+            return failure(400, str(exc), exc.detected)
+        except (ValueError, RecursionError):
+            return failure(400, "操作や形式を確認してください。ZIP は 25 MiB 以内です。")
+        except SessionExpired:
+            return failure(401, "試作画面にもう一度ログインしてください。")
+        except SampleError as exc:
+            return failure(503, str(exc))
+        except (OSError, subprocess.SubprocessError):
+            return failure(503, "ZIP の読み込み、空き容量、Docker の状態を確認してください。")
+        self._send_json(result)
+
     def _dynamic_sample(self):
         srv = self.server
         if not srv.trial or srv.samples is None:
@@ -529,10 +577,13 @@ class PiDeckHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if self.server.trial:
-            if path not in ("/api/auth/login", "/api/auth/logout", "/api/dynamic-samples"):
+            trial_paths = ("/api/app-zip", "/api/app-zip/upload") if self.server.app_zip else ("/api/dynamic-samples",)
+            if path not in ("/api/auth/login", "/api/auth/logout", *trial_paths):
                 return self._send_json({"error": "Not found"}, status=404)
             if not self._trial_origin():
                 return self._send_json({"error": "本体の管理画面から操作してください。"}, status=403)
+            if path in ("/api/app-zip", "/api/app-zip/upload"):
+                return self._app_zip(path)
             if path == "/api/auth/logout" and not self._require_auth():
                 return
 
@@ -824,7 +875,9 @@ def _trial_directory(path: Path, *, initialize=False) -> Path:
     return target
 
 
-def create_server(host: str, port: int, data_dir: Path, *, dynamic_samples=False) -> PiDeckServer:
+def create_server(host: str, port: int, data_dir: Path, *, dynamic_samples=False, zip_preview=False) -> PiDeckServer:
+    if zip_preview and not dynamic_samples:
+        raise RuntimeError("--zip-preview には --dynamic-samples が必要です。")
     if dynamic_samples and (host != "127.0.0.1" or not sys.platform.startswith("linux")):
         raise RuntimeError("動作確認は Linux の --host 127.0.0.1 専用です。")
     if dynamic_samples:
@@ -844,7 +897,10 @@ def create_server(host: str, port: int, data_dir: Path, *, dynamic_samples=False
                 runtime.protect_existing_sites()
             srv.tls = dashboard_tls(data_dir, srv.server_address[0])
             srv.auth.password_required = dynamic_samples or srv.tls is not None or not srv.is_loopback
-            if dynamic_samples:
+            if zip_preview:
+                from app_zip import AppZipManager
+                srv.app_zip = AppZipManager()
+            elif dynamic_samples:
                 srv.samples = SampleManager(data_dir)
         except BaseException:
             srv.server_close()
@@ -866,7 +922,10 @@ def main(default_host: str = "0.0.0.0") -> None:
     parser.add_argument("--managed", action="store_true", help="Check the installation at service startup")
     parser.add_argument("--init-password", action="store_true", help="Set the first management password locally and exit")
     parser.add_argument("--dynamic-samples", action="store_true", help="Enable local fixed-language samples only")
+    parser.add_argument("--zip-preview", action="store_true", help="Preview your own trusted ZIP on a separate local port")
     args = parser.parse_args()
+    if args.zip_preview and not args.dynamic_samples:
+        parser.error("--zip-preview には --dynamic-samples が必要です。")
     if args.host is None:
         args.host = "127.0.0.1" if args.dynamic_samples else default_host
     if args.port is None:
@@ -907,7 +966,8 @@ def main(default_host: str = "0.0.0.0") -> None:
     if args.managed and not verify_files():
         raise SystemExit(1)
     try:
-        srv = create_server(args.host, args.port, Path(args.data_dir), dynamic_samples=args.dynamic_samples)
+        options = {"zip_preview": True} if args.zip_preview else {}
+        srv = create_server(args.host, args.port, Path(args.data_dir), dynamic_samples=args.dynamic_samples, **options)
     except (RuntimeError, OSError) as exc:
         if isinstance(exc, OSError) and not args.dynamic_samples:
             # The standard ZIP launcher provides its own address-in-use guidance.
@@ -916,6 +976,8 @@ def main(default_host: str = "0.0.0.0") -> None:
     if srv.runtime is not None and srv.runtime.engine == "unavailable":
         print(f"[PiDeck] Docker / Podman を確認してください。導入手順 {PROJECT_URL}", flush=True)
     mode = "LOCAL SAMPLES" if args.dynamic_samples else srv.runtime.engine.upper()
+    if args.zip_preview:
+        mode = "LOCAL ZIP PREVIEW"
     print("==========================================")
     print(f"  PiDeck Server Manager v1.8.1  [{mode}]")
     scheme = "https" if srv.tls else "http"
