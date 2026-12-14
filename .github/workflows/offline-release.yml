@@ -1,10 +1,14 @@
-name: Build PiDeck offline ZIP
+name: Build and verify PiDeck release packages
 
 on:
   pull_request:
     paths:
       - 'pideck/**'
       - 'tools/**'
+      - 'packaging/desktop/**'
+      - '__main__.py'
+      - 'LICENSE'
+      - '.gitattributes'
       - 'install-pideck.sh'
       - 'pideck-rpi-server.zip'
       - '.github/workflows/offline-release.yml'
@@ -21,6 +25,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Test launchers and source parity without network or image runs
+        shell: bash
+        run: |
+          python3 -B tools/test_release.py -v
+          python3 -B pideck/tests/test_page_editor.py -v
+          echo "Browser and live Docker tests are not covered by this packaging job."
       - name: Fetch the release inputs
         shell: bash
         run: |
@@ -32,41 +44,67 @@ jobs:
             sudo apt-get install -y dpkg-dev
           fi
           python3 tools/cache_release_assets.py --crane "$RUNNER_TEMP/crane" --output "$RUNNER_TEMP/assets"
-      - name: Package and verify
+      - name: Build all packages from this checkout and verify both installers
         shell: bash
         run: |
-          python3 tools/package_release.py --profile offline --assets "$RUNNER_TEMP/assets" --output "$RUNNER_TEMP/pideck-rpi-offline.zip"
-          python3 -m zipfile -e "$RUNNER_TEMP/pideck-rpi-offline.zip" "$RUNNER_TEMP/pi-test"
-          bash "$RUNNER_TEMP/pi-test/install-pideck.sh" --check
-          python3 "$RUNNER_TEMP/pi-test/pideck/tests/test_delivery.py"
-      - name: Save the verified offline ZIP
+          export PYTHONDONTWRITEBYTECODE=1
+          dist="$RUNNER_TEMP/dist"
+          mkdir "$dist"
+          python3 tools/package_release.py --profile standard --assets "$RUNNER_TEMP/assets" --output "$dist/pideck-rpi-server.zip"
+          python3 tools/package_release.py --profile offline --assets "$RUNNER_TEMP/assets" --output "$dist/pideck-rpi-offline.zip"
+          python3 packaging/desktop/build.py --server-zip "$dist/pideck-rpi-server.zip" --output "$dist/pideck-desktop.deb"
+          python3 tools/verify_release.py --dist "$dist"
+          for variant in server offline; do
+            folder="$RUNNER_TEMP/pi-test-$variant"
+            python3 -m zipfile -e "$dist/pideck-rpi-$variant.zip" "$folder"
+            bash "$folder/install-pideck.sh" --check
+            python3 "$folder" --help
+            python3 "$folder/pideck/tests/test_delivery.py" -v
+          done
+          git diff --exit-code HEAD
+          git rev-parse HEAD > "$dist/SOURCE_COMMIT"
+          cd "$dist"
+          sha256sum SOURCE_COMMIT pideck-rpi-server.zip pideck-rpi-offline.zip pideck-desktop.deb > SHA256SUMS
+      - name: Save the verified packages
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: pideck-rpi-offline
-          path: ${{ runner.temp }}/pideck-rpi-offline.zip
+          name: pideck-release
+          path: ${{ runner.temp }}/dist/
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
   publish:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
     needs: package
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: pideck-rpi-offline
-          path: ${{ runner.temp }}
-      - name: Publish the verified ZIPs
+          name: pideck-release
+          path: ${{ runner.temp }}/dist
+      - name: Verify the downloaded artifacts before publishing
+        shell: bash
+        run: |
+          # Non-release v-prefixed tags must never publish.
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(cat "$RUNNER_TEMP/dist/SOURCE_COMMIT")" = "$(git rev-parse HEAD)"
+          (cd "$RUNNER_TEMP/dist" && sha256sum --check --strict SHA256SUMS)
+          python3 -B tools/verify_release.py --dist "$RUNNER_TEMP/dist"
+      - name: Publish only the verified outputs from this run
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          cd "$RUNNER_TEMP/dist"
           cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
-          Raspberry Pi OS 64-bit（Trixie）用のオフライン ZIP に Docker、Avahi、Nginx、Tailscale、Uptime Kuma が入っています。使い方は ZIP 内の README を開いてください。
+          サーバー用は標準版 pideck-rpi-server.zip または Raspberry Pi OS 64-bit（Trixie）用の pideck-rpi-offline.zip を、デスクトップ用は pideck-desktop.deb を選んでください。
+          SOURCE_COMMIT はビルド元、SHA256SUMS は配布ファイルの照合用です。GitHub が付ける Source code はインストール用 ZIP ではありません。
           EOF
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "PiDeck $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" \
-            "$RUNNER_TEMP/pideck-rpi-offline.zip" pideck-rpi-server.zip
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "PiDeck $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" \
+            pideck-rpi-server.zip pideck-rpi-offline.zip pideck-desktop.deb SOURCE_COMMIT SHA256SUMS
