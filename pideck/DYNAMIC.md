@@ -66,6 +66,6 @@ python3 -B pideck/tests/test_dynamic_samples.py -v
 
 Python 標準ライブラリで API と状態管理を試験します。モバイル画面の試験には Playwright と
 Chromium が必要です（実行ファイル指定は `PIDECK_TEST_CHROMIUM`）。
-動作確認用の22件と通常の管理画面の回帰試験9件が通過しました。ローカル HTTP サーバーと認証、
+動作確認用の22件と通常の管理画面の回帰試験14件が通過しました。ローカル HTTP サーバーと認証、
 375px 幅の Chromium は実際に使い、Docker の応答と停止処理はテスト用の代替で確認しました。実 Docker 上の起動・制限の適用、
 Raspberry Pi 実機、実機のブラウザー、配布用パッケージは未検証です。

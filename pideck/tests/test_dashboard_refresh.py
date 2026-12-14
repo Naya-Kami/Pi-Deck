@@ -42,7 +42,7 @@ class DashboardRefreshTest(unittest.TestCase):
         if path == "/":
             return route.fulfill(path=Path(__file__).parents[1] / "static" / "index.html",
                                  content_type="text/html; charset=utf-8")
-        value = self.responses.get(path.split("/")[-1], 404)
+        value = self.responses.get(path.removeprefix("/api/"), 404)
         if isinstance(value, int):
             return route.fulfill(status=value, json={})
         return route.fulfill(json=value)
@@ -67,7 +67,7 @@ class DashboardRefreshTest(unittest.TestCase):
             const held = new Set(names);
             window.replies = [];
             window.fetch = async (url, options) => {
-                if (!held.delete(url.pathname.split("/").pop())) return original(url, options);
+                if (!held.delete(url.pathname.slice(5))) return original(url, options);
                 const response = await original(url, options);
                 const body = await response.text();
                 await new Promise(resolve => window.replies.push(resolve));
@@ -80,6 +80,111 @@ class DashboardRefreshTest(unittest.TestCase):
     def release_responses(self):
         self.page.evaluate("() => { window.replies.forEach(resume => resume()); return window.olderRefresh; }")
         self.assertFalse(self.errors)
+
+    def open_panel(self, view):
+        self.page.locator(f'.dock-btn[data-view="{view}"]').click()
+        self.page.wait_for_function("!panelController", timeout=2000)
+
+    def wait_for_text(self, element, expected):
+        self.page.wait_for_function("([id, value]) => document.getElementById(id).textContent.includes(value)",
+                                    arg=[element, expected], timeout=2000)
+
+    panels = [
+        ("vpn", "tailscale/status", "tailscaleStatus", lambda name: {"items": [{"node_name": name, "state": "Running"}]}),
+        ("security", "security/audit", "securityChecksList", lambda name: {"checks": [{"title": name, "passed": True}]}),
+        ("settings", "setup/apps", "initialAppResults", lambda name: {"items": [{"id": name}]}),
+    ]
+
+    def test_visible_panel_updates_while_catalog_waits(self):
+        self.open()
+        for view, path, element, data in self.panels:
+            with self.subTest(view=view):
+                self.responses[path] = data("first")
+                self.open_panel(view)
+                self.assertIn("first", self.text(element))
+                self.responses[path] = data("eager")
+                self.hold_next_responses("catalog")
+                self.wait_for_text(element, "eager")
+                self.assertTrue(self.page.evaluate("refreshing.pending.has('catalog')"))
+                self.release_responses()
+
+    def test_setup_reconciles_pending_unavailable_and_fresh_apps(self):
+        self.responses["setup/apps"] = {"items": [{"id": "docs", "status": "failed", "detail": "failed"}]}
+        self.open()
+        self.open_panel("settings")
+        self.responses["apps"] = {"items": [{"name": "docs", "image": "nginx", "status": "running"}]}
+        self.responses["catalog"] = {"items": [{"id": "docs", "name": "Documentation"}]}
+        self.hold_next_responses("apps", "catalog")
+        self.wait_for_text("initialAppResults", "確認中")
+        self.assertNotIn("再試行", self.text("initialAppResults"))
+        self.release_responses()
+        self.assertIn("導入済み", self.text("initialAppResults"))
+        self.assertIn("Documentation", self.text("initialAppResults"))
+        self.responses["apps"] = 503
+        self.refresh()
+        self.assertIn("導入状況を確認できません", self.text("initialAppResults"))
+        self.assertNotIn("再試行", self.text("initialAppResults"))
+        self.assertNotIn("登録されていません", self.text("initialAppResults"))
+
+    def test_superseded_panel_replies_and_401_are_discarded(self):
+        self.open()
+        for view, path, element, data in self.panels:
+            with self.subTest(view=view):
+                self.responses[path] = data("initial")
+                self.open_panel(view)
+                self.responses[path] = 401 if view == "security" else data("outdated")
+                self.hold_next_responses(path)
+                self.responses[path] = data("newest")
+                self.refresh()
+                self.release_responses()
+                self.assertIn("newest", self.text(element))
+                self.assertNotIn("outdated", self.text(element))
+                self.assertTrue(self.page.locator("#loginBackdrop").is_hidden())
+
+    def test_late_setup_reply_cannot_repopulate_locked_panel(self):
+        self.responses["system"]["server"]["auth_enabled"] = True
+        self.responses.update({"auth/logout": {}, "setup/apps": {"items": [{"id": "old"}]}})
+        self.open()
+        self.open_panel("settings")
+        self.hold_next_responses("setup/apps")
+        self.page.locator("#lockNowBtn").click()
+        self.release_responses()
+        self.assertTrue(self.page.locator("#loginBackdrop").is_visible())
+        self.assertEqual("", self.text("initialAppResults"))
+        self.assertTrue(self.page.evaluate("!panelController && !initialApps"))
+
+    def test_supplement_timeout_is_visible_and_can_retry(self):
+        self.open()
+        self.page.evaluate("""() => {
+            const schedule = window.setTimeout;
+            window.setTimeout = (fn, ms, ...args) => schedule(fn, ms === 8000 ? 500 : ms, ...args);
+        }""")
+        for view, path, element, data in self.panels:
+            with self.subTest(view=view):
+                self.responses[path] = data("initial")
+                self.open_panel(view)
+                self.page.evaluate("""path => {
+                    const original = window.fetch;
+                    let intercept = true;
+                    window.fetch = (url, options) => {
+                        if (url.pathname === "/api/system") window.systemSignal = options.signal;
+                        if (!intercept || url.pathname !== "/api/" + path) return original(url, options);
+                        intercept = false;
+                        window.panelSignal = options.signal;
+                        return new Promise((_, reject) => options.signal.addEventListener("abort", () =>
+                            reject(new DOMException("timeout", "AbortError")), {once: true}));
+                    };
+                }""", path)
+                self.responses["system"]["metrics"]["cpu_percent"] += 1
+                self.refresh()
+                target = "securitySummaryCard" if view == "security" else element
+                self.assertIn("タイムアウト", self.text(target))
+                self.assertNotIn("initial", self.text(element))
+                self.assertIn(str(self.responses["system"]["metrics"]["cpu_percent"]) + "%", self.text("metricsGrid"))
+                self.assertTrue(self.page.evaluate("window.panelSignal.aborted && window.panelSignal !== window.systemSignal"))
+                self.responses[path] = data("recovered")
+                self.refresh()
+                self.assertIn("recovered", self.text(element))
 
     def test_indeterminate_and_mixed_app_counts(self):
         apps = self.responses["apps"]["items"]
@@ -137,7 +242,7 @@ class DashboardRefreshTest(unittest.TestCase):
 
     def test_lock_cancels_late_results_and_relogin_starts_clean(self):
         self.responses["system"]["server"]["auth_enabled"] = True
-        self.responses.update(logout={}, login={"token": "new-session"})
+        self.responses.update({"auth/logout": {}, "auth/login": {"token": "new-session"}, "setup/apps": {"items": []}})
         self.open()
         self.responses["system"]["metrics"]["cpu_percent"] = 91
         self.hold_next_responses("system", "apps")
