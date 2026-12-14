@@ -1471,9 +1471,7 @@ function switchView(view) {
   document.getElementById(`view-${view}`).classList.remove("hidden");
   document.querySelectorAll(".nav-item, .dock-btn").forEach(b => b.classList.toggle("active", b.dataset.view === view));
   toggleDrawer(false);
-  if (view === "security") loadSecurityAudit(false);
-  if (view === "vpn") loadTailscaleStatus();
-  if (view === "settings") loadInitialApps();
+  refreshPanel();
 }
 
 function toggleDrawer(open) {
@@ -2238,23 +2236,24 @@ function openDataBackup() {
   `);
 }
 
-async function loadInitialApps(options = {}) {
-  const results = document.getElementById("initialAppResults");
-  try {
-    const data = await apiFetch("/api/setup/apps", options);
-    results.innerHTML = data.items.map(item => {
-      const installed = STATE.apps.some(app => app.name === item.id);
-      const failed = item.status === "failed" && !installed;
-      const label = STATE.catalog.find(t => t.id === item.id)?.name || item.id;
-      return `<div class="settings-row" style="flex-wrap:wrap">
-        <div><div class="settings-label">${escapeHtml(label)}</div>
-        <div class="settings-hint">${installed ? "導入済み" : failed ? escapeHtml(item.detail) : "現在は登録されていません"}</div></div>
-        ${failed ? `<button class="btn btn-soft btn-sm" data-action="retry-initial-app" data-app="${escapeHtml(item.id)}">再試行</button>` : ""}
-      </div>`;
-    }).join("") || '<div class="settings-row">初期導入の記録はありません。</div>';
-  } catch (err) {
-    if (err.name !== "AbortError") results.textContent = err.message;
-  }
+let initialApps = null;
+
+function renderInitialApps() {
+  if (!initialApps || STATE.view !== "settings") return;
+  const pending = refreshing?.pending.has("apps");
+  const unavailable = STATE.stale.has("apps") || !STATE.refreshedAt.apps;
+  document.getElementById("initialAppResults").innerHTML = initialApps.map(item => {
+    const installed = STATE.apps.some(app => app.name === item.id);
+    const failed = item.status === "failed" && !installed && !pending && !unavailable;
+    const label = STATE.catalog.find(t => t.id === item.id)?.name || item.id;
+    const status = pending ? "導入状況を確認中…" : unavailable ? "導入状況を確認できません"
+      : installed ? "導入済み" : failed ? item.detail : "現在は登録されていません";
+    return `<div class="settings-row" style="flex-wrap:wrap">
+      <div><div class="settings-label">${escapeHtml(label)}</div>
+      <div class="settings-hint">${escapeHtml(status)}</div></div>
+      ${failed ? `<button class="btn btn-soft btn-sm" data-action="retry-initial-app" data-app="${escapeHtml(item.id)}">再試行</button>` : ""}
+    </div>`;
+  }).join("") || '<div class="settings-row">初期導入の記録はありません。</div>';
 }
 
 async function retryInitialApp(button) {
@@ -2265,8 +2264,8 @@ async function retryInitialApp(button) {
     await refreshAll(false);
   } catch (err) {
     showToast(err.message, "error");
+    if (STATE.view === "settings") await refreshPanel();
   } finally {
-    await loadInitialApps();
     button.disabled = false;
   }
 }
@@ -2297,43 +2296,81 @@ async function checkReadiness(button) {
   }
 }
 
-let checkingTailscale = false;
-
-async function loadTailscaleStatus(options = {}) {
+function renderTailscaleStatus(data) {
   const panel = document.getElementById("tailscaleStatus");
-  if (checkingTailscale) return;
-  checkingTailscale = true;
-  try {
-    const data = await apiFetch("/api/tailscale/status", options);
-    const labels = { Running: "接続中", NeedsLogin: "未ログイン", NeedsMachineAuth: "端末の承認待ち",
-                     Starting: "接続中…", Stopped: "停止中", NoState: "起動中",
-                     unavailable: "状態を取得できません。起動状態とログを確認してください。" };
-    panel.innerHTML = data.items.map(item => `<div class="settings-row" style="flex-wrap:wrap">
-      <div><div class="settings-label">${escapeHtml(item.node_name || item.display_name)}</div>
-      <div class="settings-hint">${labels[item.state] || "接続状態を取得できません"} ${escapeHtml((item.ips || []).join(" / "))}</div>
-      ${item.exit_requested && item.state === "Running" ? `<div class="settings-hint">${item.exit_available ? "Exit Node を提供中" : "Exit Node の承認を確認してください"}</div>` : ""}
-      </div>
-      ${item.auth_url ? `<a class="btn btn-primary btn-sm" href="${escapeHtml(item.auth_url)}" target="_blank" rel="noopener noreferrer">Tailscale にログイン</a>` : ""}
-      ${item.exit_requested || item.state === "NeedsMachineAuth" ? '<a class="btn btn-soft btn-sm" href="https://console.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Tailscale 管理画面</a>' : ""}
-    </div>`).join("") || '<div class="settings-row">アプリストアから Tailscale を導入できます。</div>';
-  } catch (err) {
-    if (err.name !== "AbortError") panel.textContent = err.message;
-  } finally {
-    checkingTailscale = false;
-  }
+  const labels = { Running: "接続中", NeedsLogin: "未ログイン", NeedsMachineAuth: "端末の承認待ち",
+                   Starting: "接続中…", Stopped: "停止中", NoState: "起動中",
+                   unavailable: "状態を取得できません。起動状態とログを確認してください。" };
+  panel.innerHTML = data.items.map(item => `<div class="settings-row" style="flex-wrap:wrap">
+    <div><div class="settings-label">${escapeHtml(item.node_name || item.display_name)}</div>
+    <div class="settings-hint">${labels[item.state] || "接続状態を取得できません"} ${escapeHtml((item.ips || []).join(" / "))}</div>
+    ${item.exit_requested && item.state === "Running" ? `<div class="settings-hint">${item.exit_available ? "Exit Node を提供中" : "Exit Node の承認を確認してください"}</div>` : ""}
+    </div>
+    ${item.auth_url ? `<a class="btn btn-primary btn-sm" href="${escapeHtml(item.auth_url)}" target="_blank" rel="noopener noreferrer">Tailscale にログイン</a>` : ""}
+    ${item.exit_requested || item.state === "NeedsMachineAuth" ? '<a class="btn btn-soft btn-sm" href="https://console.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Tailscale 管理画面</a>' : ""}
+  </div>`).join("") || '<div class="settings-row">アプリストアから Tailscale を導入できます。</div>';
 }
 
-async function loadSecurityAudit(notify = false, options = {}) {
+// Navigation, explicit panel retries and dashboard updates share one latest-wins
+// request for the visible panel, with a deadline independent of the main batch.
+let panelController = null;
+const PANEL_ENDPOINTS = {
+  vpn: ["/api/tailscale/status", "tailscaleStatus"],
+  security: ["/api/security/audit", "securitySummaryCard"],
+  settings: ["/api/setup/apps", "initialAppResults"],
+};
+
+function cancelPanel() {
+  panelController?.abort();
+  panelController = null;
+  initialApps = null;
+}
+
+async function refreshPanel(notify = false) {
+  cancelPanel();
+  const view = STATE.view;
+  const endpoint = PANEL_ENDPOINTS[view];
+  if (!endpoint || document.getElementById("loginBackdrop").classList.contains("open")) return true;
+  const [path, target] = endpoint;
+  const controller = new AbortController();
+  panelController = controller;
+  const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    STATE.audit = await apiFetch("/api/security/audit", options);
-    renderSecurityAudit();
-    if (notify) showToast("安全性スキャンが完了しました", "success");
-  } catch (err) { if (err.name !== "AbortError") showToast(err.message, "error"); }
+    const data = await apiFetch(path, { signal: controller.signal });
+    if (controller !== panelController) return false;
+    if (view === "vpn") renderTailscaleStatus(data);
+    if (view === "settings") {
+      if (!Array.isArray(data?.items)) throw new Error("初期導入の記録を取得できません。");
+      initialApps = data.items;
+      renderInitialApps();
+    }
+    if (view === "security") {
+      STATE.audit = data;
+      renderSecurityAudit();
+      if (notify) showToast("安全性スキャンが完了しました", "success");
+    }
+    return true;
+  } catch (err) {
+    if (controller !== panelController) return false;
+    initialApps = null;
+    if (view === "security") {
+      STATE.audit = null;
+      document.getElementById("securityChecksList").replaceChildren();
+      document.getElementById("checksumsList").replaceChildren();
+    }
+    document.getElementById(target).textContent = controller.signal.aborted
+      ? "更新がタイムアウトしました。もう一度お試しください。" : "更新できませんでした：" + err.message;
+    return false;
+  } finally {
+    clearTimeout(timer);
+    if (controller === panelController) panelController = null;
+  }
 }
 
 let refreshing = null;
 
 function resetDashboardForLogin() {
+  cancelPanel();
   refreshing?.controller.abort();
   refreshing = null;
   STATE.system = null;
@@ -2367,6 +2404,7 @@ async function refreshAll(notify = false) {
   const indicator = document.getElementById("engineStatusText");
   const timer = setTimeout(() => controller.abort(), 8000);
   const options = { signal: controller.signal };
+  const panelRefresh = refreshPanel();
   try {
     // Commit each successful result immediately, without waiting for its siblings.
     await Promise.all(Object.keys(labels).map(async key => {
@@ -2387,6 +2425,7 @@ async function refreshAll(notify = false) {
         STATE.refreshedAt[key] = new Date().toLocaleTimeString("ja-JP", { hour12: false });
         if (key === "system") renderSystem();
       }
+      if (key === "apps" || key === "catalog") renderInitialApps();
       if (key === "system" && STATE.apps.length) renderOverview();
       else renderAppsAndViews();
     }));
@@ -2401,10 +2440,8 @@ async function refreshAll(notify = false) {
       document.getElementById("connectionMessage").textContent = failed.join("、") + "を再取得中です。";
       if (notify) showToast("一部の情報を更新できませんでした", "error");
     }
-    if (STATE.view === "vpn") await loadTailscaleStatus(options);
-    if (STATE.view === "security") await loadSecurityAudit(false, options);
-    if (STATE.view === "settings") await loadInitialApps(options);
-    if (refreshing === cycle && notify && !STATE.stale.size) {
+    const panelReady = await panelRefresh;
+    if (refreshing === cycle && notify && !STATE.stale.size && panelReady) {
       const incomplete = STATE.apps.some(a => !knownStatus(a.status));
       showToast(incomplete ? "一部のアプリの稼働状態は未確認です" : "最新状態に更新しました", "info");
     }
@@ -2472,7 +2509,7 @@ document.addEventListener("click", (ev) => {
     document.querySelectorAll("#storeFilter .seg-btn").forEach(b => b.classList.toggle("active", b.dataset.cat === STATE.storeFilter));
     renderAppsAndViews();
   }
-  else if (act === "rescan-security") loadSecurityAudit(true);
+  else if (act === "rescan-security") refreshPanel(true);
   else if (act === "open-auth-config") openAuthConfigModal();
   else if (act === "lock-now") {
     apiFetch("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});
@@ -2505,7 +2542,7 @@ document.addEventListener("click", (ev) => {
   }
   else if (act === "check-readiness") checkReadiness(btn);
   else if (act === "retry-initial-app") retryInitialApp(btn);
-  else if (act === "refresh-tailscale") loadTailscaleStatus();
+  else if (act === "refresh-tailscale") refreshPanel();
   else if (act === "close-modal") closeModal();
 });
 
