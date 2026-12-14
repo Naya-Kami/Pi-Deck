@@ -10,8 +10,10 @@ import getpass
 import hashlib
 import json
 import shutil
+import signal
 import socket
 import ssl
+import subprocess
 import sys
 import tempfile
 from contextlib import ExitStack
@@ -23,6 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
+from dynamic_samples import SampleManager, SampleError, SessionExpired
 from auth import AuthConfigError, AuthManager, LoginRateLimited
 from backup import restore_backup, write_backup
 from dashboard_tls import dashboard_tls
@@ -92,11 +95,25 @@ class PiDeckServer(ThreadingHTTPServer):
     request_queue_size = 32
     daemon_threads = False
     registry_guard = None
+    samples = None
+    terminate_requested = False
+
+    def service_actions(self):
+        super().service_actions()
+        # Exit at a poll boundary, not halfway through a signal-interrupted operation.
+        if self.terminate_requested:
+            raise KeyboardInterrupt
 
     def server_close(self):
-        super().server_close()
-        if self.registry_guard is not None:
-            self.registry_guard.close()
+        try:
+            super().server_close()
+        finally:
+            try:
+                if self.samples is not None:
+                    self.samples.close()
+            finally:
+                if self.registry_guard is not None:
+                    self.registry_guard.close()
 
     def __init__(self, server_address, handler_cls, runtime: ContainerRuntime, auth: AuthManager, bind_host: str, bind_port: int):
         super().__init__(server_address, handler_cls)
@@ -368,6 +385,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                             "host": self.server.bind_host,
                             "port": self.server.bind_port,
                             "auth_enabled": self.server.auth.enabled,
+                            "dynamic_samples": self.server.samples is not None,
                             "password_required": self.server.auth.password_required,
                         },
                     }
@@ -446,6 +464,48 @@ class PiDeckHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._send_json({"error": str(exc)}, status=500)
 
+    def _dynamic_sample(self):
+        # Independent, strict gate. A normal loopback server may allow anonymous
+        # requests; this endpoint never does, including on first setup.
+        srv = self.server
+        if (srv.samples is None or not srv.is_loopback
+                or not ip_address(self.client_address[0]).is_loopback):
+            return self._send_json({"error": "動作確認は無効です。"}, status=404)
+        host = self.headers.get("Host", "").lower()
+        default_port = 443 if srv.tls else 80
+        suffix = "" if srv.server_port == default_port else f":{srv.server_port}"
+        origin = ("https://" if srv.tls else "http://") + host
+        if (host not in ("localhost" + suffix, "127.0.0.1" + suffix)
+                or self.headers.get_all("Origin") != [origin]
+                or len(self.headers.get_all("Host", [])) != 1
+                or len(self.headers.get_all("Authorization", [])) > 1):
+            return self._send_json({"error": "本体の管理画面から操作してください。"}, status=403)
+
+        def authorized():
+            return srv.auth.enabled and self._is_authenticated()
+
+        if not authorized():
+            return self._send_json({"error": "管理者ログインが必要です。"}, status=401)
+        try:
+            if (self.headers.get_content_type() != "application/json"
+                    or len(self.headers.get_all("Content-Type", [])) != 1
+                    or len(self.headers.get_all("Content-Length", [])) != 1
+                    or self.headers.get("Transfer-Encoding") is not None
+                    or not 0 < int(self.headers.get("Content-Length", "0")) <= 256):
+                raise ValueError
+            result = srv.samples.request(self._read_json_body(), authorized)
+        except ValueError:
+            return self._send_json({"error": "言語と操作を確認してください。"}, status=400)
+        except SessionExpired:
+            return self._send_json({"error": "もう一度ログインしてください。"}, status=401)
+        except PermissionError:
+            return self._send_json({"error": "保存先の権限を確認してください。"}, status=403)
+        except SampleError as exc:
+            return self._send_json({"error": str(exc)}, status=503)
+        except (OSError, subprocess.SubprocessError):
+            return self._send_json({"error": "Docker とデータ保存先を確認してください。"}, status=503)
+        self._send_json({"ok": True, **result})
+
     def do_POST(self) -> None:
         if not self._check_host_header():
             self._send_json({"error": "不正な Host ヘッダです。"}, status=403)
@@ -456,6 +516,9 @@ class PiDeckHandler(BaseHTTPRequestHandler):
 
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if path == "/api/dynamic-samples":
+            return self._dynamic_sample()
 
         if path == "/api/backup/data":
             try:
@@ -684,16 +747,22 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, status=500)
 
 
-def create_server(host: str, port: int, data_dir: Path) -> PiDeckServer:
+def create_server(host: str, port: int, data_dir: Path, *, dynamic_samples=False) -> PiDeckServer:
+    if dynamic_samples and (host != "127.0.0.1" or not sys.platform.startswith("linux")):
+        raise RuntimeError("動作確認は Linux の --host 127.0.0.1 専用です。")
     with ExitStack() as guard:
         guard.enter_context(registry_writer(data_dir))
         runtime = ContainerRuntime(data_dir=data_dir, reserved_ports=[port] if port > 0 else [])
         auth = AuthManager(config_path=data_dir / "auth.json")
+        if dynamic_samples and not auth.enabled:
+            raise RuntimeError("先に --init-password で管理パスワードを設定してください。")
         srv = PiDeckServer((host, port), PiDeckHandler, runtime=runtime, auth=auth, bind_host=host, bind_port=port)
         try:
             runtime.protect_existing_sites()
             srv.tls = dashboard_tls(data_dir, srv.server_address[0])
-            srv.auth.password_required = srv.tls is not None or not srv.is_loopback
+            srv.auth.password_required = dynamic_samples or srv.tls is not None or not srv.is_loopback
+            if dynamic_samples:
+                srv.samples = SampleManager(runtime.data_dir)
         except BaseException:
             srv.server_close()
             raise
@@ -712,6 +781,7 @@ def main(default_host: str = "0.0.0.0") -> None:
     parser.add_argument("--data-dir", default=str(Path.home() / ".pideck"), help="Data directory")
     parser.add_argument("--managed", action="store_true", help="Check the installation at service startup")
     parser.add_argument("--init-password", action="store_true", help="Set the first management password locally and exit")
+    parser.add_argument("--dynamic-samples", action="store_true", help="Enable local fixed-language samples only")
     args = parser.parse_args()
 
     if args.init_password:
@@ -737,7 +807,7 @@ def main(default_host: str = "0.0.0.0") -> None:
     if args.managed and not verify_files():
         raise SystemExit(1)
     try:
-        srv = create_server(args.host, args.port, Path(args.data_dir))
+        srv = create_server(args.host, args.port, Path(args.data_dir), dynamic_samples=args.dynamic_samples)
     except RuntimeError as exc:
         parser.exit(1, f"{exc}\n")
     if srv.runtime.engine == "unavailable":
@@ -749,11 +819,21 @@ def main(default_host: str = "0.0.0.0") -> None:
     print(f"  URL: {scheme}://127.0.0.1:{srv.bind_port}")
     print(f"  Data: {Path(args.data_dir).resolve()}")
     print("==========================================")
+    def on_terminate(_signum, _frame):
+        srv.terminate_requested = True
+
+    manage_signal = args.dynamic_samples and threading.current_thread() is threading.main_thread()
+    previous = signal.signal(signal.SIGTERM, on_terminate) if manage_signal else None
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\nShutting down PiDeck...")
-        srv.server_close()
+    finally:
+        try:
+            srv.server_close()
+        finally:
+            if manage_signal:
+                signal.signal(signal.SIGTERM, previous)
 
 
 if __name__ == "__main__":

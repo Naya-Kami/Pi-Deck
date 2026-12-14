@@ -750,6 +750,21 @@
 
       <!-- APP STORE -->
       <section id="view-store" class="hidden">
+        <section id="samplePanel" class="card hidden" aria-labelledby="sampleTitle" style="padding:18px;margin-bottom:18px">
+          <h3 id="sampleTitle" class="section-title">動的サンプル · 本体限定</h3>
+          <p class="section-sub" style="margin:6px 0 14px">言語を選んで起動し、ボタンでカウンターを増やせます。保存値は言語ごとに残ります。自作コードの実行やサイトの公開はできません。</p>
+          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px">
+            <label for="sampleLanguage">言語</label>
+            <select class="input" style="width:auto;max-width:100%" id="sampleLanguage">
+              <option value="python">Python 3.13</option><option value="node">Node.js 24</option><option value="php">PHP 8.4</option>
+            </select>
+            <button class="btn btn-primary" data-action="sample" data-step="start" disabled>起動</button>
+            <button class="btn btn-primary" data-action="sample" data-step="increment" disabled>＋1</button>
+            <button class="btn btn-soft" data-action="sample" data-step="stop" disabled>停止</button>
+            <button class="btn btn-soft" data-action="sample" data-step="status">状態を確認</button>
+          </div>
+          <p role="status" id="sampleMessage" style="margin:14px 0 0;overflow-wrap:anywhere"></p>
+        </section>
         <div class="section-head">
           <div>
             <h3 class="section-title">公式検証済みアプリストア</h3>
@@ -1047,6 +1062,9 @@ async function apiFetch(path, options = {}) {
   });
   const data = await resp.json().catch(() => ({}));
   if (resp.status === 401) {
+    // A late response from an older login cannot lock a new session.
+    if (token !== sessionStorage.getItem("pideck-session")) throw new Error("認証が必要です");
+    clearSampleSession();
     document.getElementById("initialSetupHint").classList.toggle("hidden", !data.setup_required);
     document.getElementById("loginBackdrop").classList.add("open");
     document.getElementById("loginPassword")?.focus();
@@ -1059,6 +1077,66 @@ async function apiFetch(path, options = {}) {
 // =========================================================================
 // Rendering
 // =========================================================================
+let sampleEpoch = 0;
+let lastActiveSample = null;
+
+function clearSampleSession() {
+  sampleEpoch++;
+  lastActiveSample = null;
+  const panel = document.getElementById("samplePanel");
+  panel.classList.add("hidden");
+  delete panel.dataset.busy;
+  panel.querySelectorAll("[data-step]").forEach(b => { b.disabled = true; });
+  document.getElementById("sampleMessage").textContent = "";
+}
+
+async function sampleRequest(action) {
+  const panel = document.getElementById("samplePanel");
+  const select = document.getElementById("sampleLanguage");
+  const message = document.getElementById("sampleMessage");
+  if (panel.dataset.busy || panel.classList.contains("hidden")) return;
+  const epoch = sampleEpoch;
+  panel.dataset.busy = "1";
+  const buttons = panel.querySelectorAll("[data-step]");
+  buttons.forEach(b => { b.disabled = true; });
+  select.disabled = true;
+  message.textContent = action === "start" ? "隔離環境を確認しています…" : "確認中…";
+  let confirmed = false;
+  try {
+    const send = step => apiFetch("/api/dynamic-samples", {
+      method: "POST", body: JSON.stringify({language: select.value, action: step})
+    });
+    let result = await send(action);
+    if (epoch !== sampleEpoch) return;
+    if (result.active && result.active !== select.value) {
+      select.value = result.active;
+      result = await send("status");
+      if (epoch !== sampleEpoch) return;
+    }
+    if (result.ok !== true || result.language !== select.value ||
+        (result.active !== null && result.active !== select.value) ||
+        !Number.isSafeInteger(result.count) || result.count < 0) {
+      throw new Error("応答を確認できませんでした。");
+    }
+    lastActiveSample = result.active;
+    confirmed = true;
+    message.textContent = (lastActiveSample ? "起動中" : "停止中") + " · 保存した回数：" + result.count;
+  } catch (err) {
+    if (epoch !== sampleEpoch) return;
+    if (lastActiveSample) select.value = lastActiveSample;
+    message.textContent = "現在の状態は未確認です。" + err.message + " 「状態を確認」で再確認してください。";
+  } finally {
+    if (epoch === sampleEpoch) {
+      delete panel.dataset.busy;
+      select.disabled = !!lastActiveSample;
+      const enabled = {status: true, start: confirmed && !lastActiveSample,
+                       increment: confirmed && !!lastActiveSample, stop: !!lastActiveSample};
+      buttons.forEach(b => { b.disabled = !enabled[b.dataset.step]; });
+    }
+  }
+}
+document.getElementById("sampleLanguage").addEventListener("change", () => sampleRequest("status"));
+
 function safeAccent(val) {
   return typeof val === "string" && /^#[0-9a-fA-F]{6}$/.test(val.trim()) ? val.trim() : "#007AFF";
 }
@@ -1175,6 +1253,11 @@ function renderSystem() {
   `;
 
   STATE.authEnabled = !!sys.server.auth_enabled;
+  const samplePanel = document.getElementById("samplePanel");
+  const samplesVisible = sys.server.dynamic_samples && !document.getElementById("loginBackdrop").classList.contains("open");
+  const firstSample = samplePanel.classList.contains("hidden") && samplesVisible;
+  samplePanel.classList.toggle("hidden", !samplesVisible);
+  if (firstSample) sampleRequest("status");
   document.getElementById("authStatusHint").textContent = STATE.authEnabled
     ? "現在オンです（スマホやPCのブラウザから開く際にパスワードが必要です）"
     : "現在はオフです（パスワードを設定するとスマホやPCから開く際にログイン画面が表示されます）";
@@ -2166,6 +2249,7 @@ async function saveAuthConfig(enabled) {
   try {
     const result = await apiFetch("/api/auth/configure", { method: "POST", body: JSON.stringify({ enabled, password, current_password: document.getElementById("currentAuthPass")?.value || "" }) });
     closeModal();
+    clearSampleSession();
     if (enabled) sessionStorage.setItem("pideck-session", result.token);
     else sessionStorage.removeItem("pideck-session");
     showToast(enabled ? "管理パスワードを設定しました" : "ロックを無効にしました", "success");
@@ -2177,6 +2261,7 @@ async function submitLogin() {
   const password = document.getElementById("loginPassword").value;
   try {
     const result = await apiFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) });
+    clearSampleSession();
     sessionStorage.setItem("pideck-session", result.token);
     document.getElementById("loginBackdrop").classList.remove("open");
     document.getElementById("initialSetupHint").classList.add("hidden");
@@ -2396,6 +2481,7 @@ document.addEventListener("click", (ev) => {
   if (!btn) return;
   const act = btn.dataset.action;
   if (act === "nav") switchView(btn.dataset.view);
+  else if (act === "sample") sampleRequest(btn.dataset.step);
   else if (act === "open-drawer") toggleDrawer(true);
   else if (act === "close-drawer") toggleDrawer(false);
   else if (act === "toggle-theme") toggleTheme();
@@ -2442,6 +2528,7 @@ document.addEventListener("click", (ev) => {
   else if (act === "open-auth-config") openAuthConfigModal();
   else if (act === "lock-now") {
     apiFetch("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {}).finally(() => {
+      clearSampleSession();
       sessionStorage.removeItem("pideck-session");
       document.getElementById("loginBackdrop").classList.add("open");
       document.getElementById("loginPassword")?.focus();
