@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent
 PROJECT_URL = "https://github.com/Naya-Kami/Pi-Deck"
-STANDARD_URL = f"{PROJECT_URL}/raw/refs/heads/main/pideck-rpi-server.zip"
+STANDARD_URL = f"{PROJECT_URL}/releases"
 OFFLINE_URL = f"{PROJECT_URL}/releases"
 DOCKER_DOCS = "https://docs.docker.com/engine/install/raspberry-pi-os/"
 DEFAULT_APPS = ("tailscale", "nginx", "uptime-kuma")

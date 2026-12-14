@@ -173,7 +173,6 @@
     .topbar { padding: 12px 14px; gap: 8px; }
     .page-title { font-size: 17px; overflow: hidden; text-overflow: ellipsis; }
     .topbar-actions { gap: 6px; flex-shrink: 0; }
-    .spotlight-trigger { display: none; }
     .topbar-refresh-btn { display: none; }
     .topbar-add-btn { padding: 7px 11px; font-size: 12.5px; }
   }
@@ -480,8 +479,9 @@
     .menu-btn { display: grid; }
     .topbar { padding: 14px 16px; }
     .content { padding: 18px 16px 40px; }
-    .spotlight-trigger { min-width: auto; }
-    .spotlight-trigger span:first-child { display: none; }
+    .topbar-actions .spotlight-trigger { min-width: 40px; min-height: 40px; padding: 8px; justify-content: center; }
+    .spotlight-trigger span { display: none; }
+    .spotlight-trigger .search-icon { display: block; }
     .toast-stack { left: 16px; right: 16px; max-width: none; }
   }
   /* Keep the overview ahead of the app list, even on a small phone. */
@@ -502,7 +502,6 @@
     .metric-card { padding: 12px; gap: 10px; }
   }
   @media (max-width: 540px) {
-    .topbar-actions .spotlight-trigger { display: none; }
     .host-banner { padding: 12px 14px; }
     .host-info h2 { font-size: 16px; }
     .metric-card { padding: 11px 9px; gap: 7px; }
@@ -583,12 +582,12 @@
     <button class="nav-item" data-view="store" data-action="nav">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
       アプリストア
-      <span class="nav-badge" id="catalogCountBadge">9</span>
+      <span class="nav-badge" id="catalogCountBadge">—</span>
     </button>
     <button class="nav-item" data-view="containers" data-action="nav">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
       コンテナ管理
-      <span class="nav-badge" id="runningCountBadge">0</span>
+      <span class="nav-badge" id="runningCountBadge">—</span>
     </button>
 
     <div class="nav-group-label">システム</div>
@@ -622,7 +621,8 @@
         <h1 class="page-title" id="pageTitle">ホーム</h1>
       </div>
       <div class="topbar-actions">
-        <button class="spotlight-trigger" data-action="open-spotlight" title="クイック検索 (⌘K / Ctrl+K)">
+        <button class="spotlight-trigger" data-action="open-spotlight" aria-label="クイック検索" title="クイック検索 (⌘K / Ctrl+K)">
+          <svg class="search-icon" display="none" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
           <span>検索...</span>
           <span class="kbd">⌘K</span>
         </button>
@@ -750,21 +750,6 @@
 
       <!-- APP STORE -->
       <section id="view-store" class="hidden">
-        <section id="samplePanel" class="card hidden" aria-labelledby="sampleTitle" style="padding:18px;margin-bottom:18px">
-          <h3 id="sampleTitle" class="section-title">動的サンプル · 本体限定</h3>
-          <p class="section-sub" style="margin:6px 0 14px">言語を選んで起動し、ボタンでカウンターを増やせます。保存値は言語ごとに残ります。自作コードの実行やサイトの公開はできません。</p>
-          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px">
-            <label for="sampleLanguage">言語</label>
-            <select class="input" style="width:auto;max-width:100%" id="sampleLanguage">
-              <option value="python">Python 3.13</option><option value="node">Node.js 24</option><option value="php">PHP 8.4</option>
-            </select>
-            <button class="btn btn-primary" data-action="sample" data-step="start" disabled>起動</button>
-            <button class="btn btn-primary" data-action="sample" data-step="increment" disabled>＋1</button>
-            <button class="btn btn-soft" data-action="sample" data-step="stop" disabled>停止</button>
-            <button class="btn btn-soft" data-action="sample" data-step="status">状態を確認</button>
-          </div>
-          <p role="status" id="sampleMessage" style="margin:14px 0 0;overflow-wrap:anywhere"></p>
-        </section>
         <div class="section-head">
           <div>
             <h3 class="section-title">公式検証済みアプリストア</h3>
@@ -1061,10 +1046,12 @@ async function apiFetch(path, options = {}) {
     headers: { "Content-Type": "application/json", ...(options.headers || {}), ...(token ? { Authorization: "Bearer " + token } : {}) },
   });
   const data = await resp.json().catch(() => ({}));
+  // Superseded requests must not replace a newer dashboard or lock a new session.
+  if (options.signal?.aborted || token !== sessionStorage.getItem("pideck-session")) {
+    throw new DOMException("更新を取り消しました", "AbortError");
+  }
   if (resp.status === 401) {
-    // A late response from an older login cannot lock a new session.
-    if (token !== sessionStorage.getItem("pideck-session")) throw new Error("認証が必要です");
-    clearSampleSession();
+    resetDashboardForLogin();
     document.getElementById("initialSetupHint").classList.toggle("hidden", !data.setup_required);
     document.getElementById("loginBackdrop").classList.add("open");
     document.getElementById("loginPassword")?.focus();
@@ -1077,66 +1064,6 @@ async function apiFetch(path, options = {}) {
 // =========================================================================
 // Rendering
 // =========================================================================
-let sampleEpoch = 0;
-let lastActiveSample = null;
-
-function clearSampleSession() {
-  sampleEpoch++;
-  lastActiveSample = null;
-  const panel = document.getElementById("samplePanel");
-  panel.classList.add("hidden");
-  delete panel.dataset.busy;
-  panel.querySelectorAll("[data-step]").forEach(b => { b.disabled = true; });
-  document.getElementById("sampleMessage").textContent = "";
-}
-
-async function sampleRequest(action) {
-  const panel = document.getElementById("samplePanel");
-  const select = document.getElementById("sampleLanguage");
-  const message = document.getElementById("sampleMessage");
-  if (panel.dataset.busy || panel.classList.contains("hidden")) return;
-  const epoch = sampleEpoch;
-  panel.dataset.busy = "1";
-  const buttons = panel.querySelectorAll("[data-step]");
-  buttons.forEach(b => { b.disabled = true; });
-  select.disabled = true;
-  message.textContent = action === "start" ? "隔離環境を確認しています…" : "確認中…";
-  let confirmed = false;
-  try {
-    const send = step => apiFetch("/api/dynamic-samples", {
-      method: "POST", body: JSON.stringify({language: select.value, action: step})
-    });
-    let result = await send(action);
-    if (epoch !== sampleEpoch) return;
-    if (result.active && result.active !== select.value) {
-      select.value = result.active;
-      result = await send("status");
-      if (epoch !== sampleEpoch) return;
-    }
-    if (result.ok !== true || result.language !== select.value ||
-        (result.active !== null && result.active !== select.value) ||
-        !Number.isSafeInteger(result.count) || result.count < 0) {
-      throw new Error("応答を確認できませんでした。");
-    }
-    lastActiveSample = result.active;
-    confirmed = true;
-    message.textContent = (lastActiveSample ? "起動中" : "停止中") + " · 保存した回数：" + result.count;
-  } catch (err) {
-    if (epoch !== sampleEpoch) return;
-    if (lastActiveSample) select.value = lastActiveSample;
-    message.textContent = "現在の状態は未確認です。" + err.message + " 「状態を確認」で再確認してください。";
-  } finally {
-    if (epoch === sampleEpoch) {
-      delete panel.dataset.busy;
-      select.disabled = !!lastActiveSample;
-      const enabled = {status: true, start: confirmed && !lastActiveSample,
-                       increment: confirmed && !!lastActiveSample, stop: !!lastActiveSample};
-      buttons.forEach(b => { b.disabled = !enabled[b.dataset.step]; });
-    }
-  }
-}
-document.getElementById("sampleLanguage").addEventListener("change", () => sampleRequest("status"));
-
 function safeAccent(val) {
   return typeof val === "string" && /^#[0-9a-fA-F]{6}$/.test(val.trim()) ? val.trim() : "#007AFF";
 }
@@ -1253,11 +1180,6 @@ function renderSystem() {
   `;
 
   STATE.authEnabled = !!sys.server.auth_enabled;
-  const samplePanel = document.getElementById("samplePanel");
-  const samplesVisible = sys.server.dynamic_samples && !document.getElementById("loginBackdrop").classList.contains("open");
-  const firstSample = samplePanel.classList.contains("hidden") && samplesVisible;
-  samplePanel.classList.toggle("hidden", !samplesVisible);
-  if (firstSample) sampleRequest("status");
   document.getElementById("authStatusHint").textContent = STATE.authEnabled
     ? "現在オンです（スマホやPCのブラウザから開く際にパスワードが必要です）"
     : "現在はオフです（パスワードを設定するとスマホやPCから開く際にログイン画面が表示されます）";
@@ -1320,10 +1242,14 @@ function fallbackCopy(txt) {
   return ok;
 }
 
+const APP_STATUS = {
+  running: "稼働中", restarting: "再起動中", paused: "一時停止中", stopping: "停止中",
+  stopped: "停止中", exited: "停止中", created: "作成済み", removing: "削除中",
+  configured: "構成済み", initialized: "初期化済み", missing: "本体にコンテナがありません", dead: "異常終了",
+};
+function knownStatus(status) { return Object.prototype.hasOwnProperty.call(APP_STATUS, status); }
 function appStatusLabel(status) {
-  const labels = { running: "稼働中", restarting: "再起動中", paused: "一時停止中",
-                   missing: "本体にコンテナがありません", unknown: "状態を取得できません", dead: "異常終了" };
-  return labels[status] || "停止中";
+  return knownStatus(status) ? APP_STATUS[status] : "状態を取得できません";
 }
 
 function renderAppCard(app) {
@@ -1392,27 +1318,41 @@ function renderCatalogCard(tpl) {
     </div>`;
 }
 
-function renderAppsAndViews() {
-  const runningCount = STATE.apps.filter(a => a.status === "running").length;
-  const appCount = STATE.stale.has("apps") ? "—" : String(runningCount);
-  document.getElementById("runningCountBadge").textContent = appCount;
-  document.getElementById("catalogCountBadge").textContent = STATE.stale.has("catalog") ? "—" : String(STATE.catalog.length);
+function runningSummary(items) {
+  if (refreshing?.pending.has("apps")) return { badge: "—", text: "稼働数 確認中" };
+  if (!STATE.refreshedAt.apps || STATE.stale.has("apps")) return { badge: "—", text: "稼働数 未確認" };
+  const running = items.filter(a => a.status === "running").length;
+  const unknown = items.filter(a => !knownStatus(a.status)).length;
+  if (!unknown) return { badge: String(running), text: `稼働中 ${running} 件` };
+  return running
+    ? { badge: `${running}+`, text: `稼働中 ${running} 件・未確認 ${unknown} 件` }
+    : { badge: "—", text: `稼働数 未確認（${unknown} 件）` };
+}
+
+function renderOverview() {
+  const apps = runningSummary(STATE.apps);
+  document.getElementById("runningCountBadge").textContent = apps.badge;
+  document.getElementById("catalogCountBadge").textContent = !STATE.refreshedAt.catalog || STATE.stale.has("catalog") ? "—" : String(STATE.catalog.length);
   const stamp = STATE.refreshedAt.system;
   const device = stamp ? `最終更新 ${stamp}${STATE.stale.has("system") ? "（前回値）" : ""}` : "本体 未取得";
-  const apps = STATE.stale.has("apps") ? "稼働数 未確認" : `稼働中 ${runningCount} 件`;
-  document.getElementById("refreshSummary").textContent = `${device} ／ ${apps}`;
+  document.getElementById("refreshSummary").textContent = `${device} ／ ${apps.text}`;
 
-  const webRunning = STATE.apps.filter(a => a.category === "web" && a.status === "running").length;
-  const vpnRunning = STATE.apps.filter(a => a.category === "vpn" && a.status === "running").length;
-  const tsConnected = STATE.system && STATE.system.metrics && STATE.system.metrics.tailscale_host && STATE.system.metrics.tailscale_host.connected;
+  const web = runningSummary(STATE.apps.filter(a => a.category === "web"));
+  const vpn = STATE.apps.filter(a => a.category === "vpn");
+  const waiting = key => refreshing?.pending.has(key) || !STATE.refreshedAt[key] || STATE.stale.has(key);
+  const vpnText = waiting("system") ? "接続状態 未確認"
+    : STATE.system.metrics.tailscale_host?.connected ? "ホスト版 Tailscale 接続中"
+    : waiting("apps") || vpn.some(a => !knownStatus(a.status)) ? "接続状態 未確認"
+    : vpn.some(a => a.status === "running") ? "VPNアプリ稼働中（接続は未確認）"
+    : vpn.length ? "VPNアプリ停止中" : "未接続（タップして設定）";
   document.getElementById("ccGrid").innerHTML = `
     <button class="cc-tile" data-action="nav" data-view="web">
       <div class="cc-icon" style="background:linear-gradient(145deg,#34C759,#30B0C7);">${iconSvg("globe")}</div>
-      <div><div class="cc-label">Webサーバー</div><div class="cc-val">${STATE.stale.has("apps") ? "稼働数 未確認" : webRunning + " 件が稼働中"}</div></div>
+      <div><div class="cc-label">Webサーバー</div><div class="cc-val">${web.text}</div></div>
     </button>
     <button class="cc-tile" data-action="nav" data-view="vpn">
       <div class="cc-icon" style="background:linear-gradient(145deg,#5856D6,#AF52DE);">${iconSvg("network")}</div>
-      <div><div class="cc-label">VPN・Tailscale</div><div class="cc-val">${STATE.stale.has("apps") || STATE.stale.has("system") ? "接続状態 未確認" : tsConnected || vpnRunning ? "暗号化接続オンライン" : "未設定（タップして設定）"}</div></div>
+      <div><div class="cc-label">VPN・Tailscale</div><div class="cc-val">${vpnText}</div></div>
     </button>
     <button class="cc-tile" data-action="nav" data-view="sdcard">
       <div class="cc-icon" style="background:linear-gradient(145deg,#007AFF,#30B0C7);">${iconSvg("shield-check")}</div>
@@ -1420,6 +1360,10 @@ function renderAppsAndViews() {
     </button>
   `;
 
+}
+
+function renderAppsAndViews() {
+  renderOverview();
   document.getElementById("homeAppsGrid").innerHTML = STATE.apps.length
     ? STATE.apps.map(renderAppCard).join("")
     : !STATE.system ? "" : STATE.system.runtime.engine === "unavailable"
@@ -1467,9 +1411,9 @@ function renderAppsAndViews() {
       </div>`;
   }).join("") : `<div class="settings-row"><div class="settings-hint">コンテナはまだ登録されていません。</div></div>`;
   // Never suggest an empty installation when the first app request failed.
-  if (!STATE.refreshedAt.apps && STATE.stale.has("apps")) {
+  if (!STATE.refreshedAt.apps) {
     for (const id of ["homeAppsGrid", "webAppsGrid", "containersList"]) {
-      document.getElementById(id).textContent = "アプリ一覧を取得できませんでした。";
+      document.getElementById(id).textContent = STATE.stale.has("apps") ? "アプリ一覧を取得できませんでした。" : "アプリ一覧を確認中…";
     }
   }
 }
@@ -1570,7 +1514,7 @@ function openSpotlight() {
       }
     });
     STATE.catalog.forEach(c => {
-      if (!q || c.name.toLowerCase().includes(q) || c.tagline.toLowerCase().includes(q) || c.category_label.toLowerCase().includes(q)) {
+      if (!q || [c.name, c.tagline, c.category_label].some(value => String(value ?? "").toLowerCase().includes(q))) {
         rows.push(`<button class="spotlight-item" data-action="open-install" data-tpl="${escapeHtml(c.id)}"><span><strong>${escapeHtml(c.name)}</strong> — ${escapeHtml(c.tagline)}</span><span class="badge badge-blue">ストア</span></button>`);
       }
     });
@@ -2249,7 +2193,6 @@ async function saveAuthConfig(enabled) {
   try {
     const result = await apiFetch("/api/auth/configure", { method: "POST", body: JSON.stringify({ enabled, password, current_password: document.getElementById("currentAuthPass")?.value || "" }) });
     closeModal();
-    clearSampleSession();
     if (enabled) sessionStorage.setItem("pideck-session", result.token);
     else sessionStorage.removeItem("pideck-session");
     showToast(enabled ? "管理パスワードを設定しました" : "ロックを無効にしました", "success");
@@ -2261,7 +2204,6 @@ async function submitLogin() {
   const password = document.getElementById("loginPassword").value;
   try {
     const result = await apiFetch("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) });
-    clearSampleSession();
     sessionStorage.setItem("pideck-session", result.token);
     document.getElementById("loginBackdrop").classList.remove("open");
     document.getElementById("initialSetupHint").classList.add("hidden");
@@ -2296,10 +2238,10 @@ function openDataBackup() {
   `);
 }
 
-async function loadInitialApps() {
+async function loadInitialApps(options = {}) {
   const results = document.getElementById("initialAppResults");
   try {
-    const data = await apiFetch("/api/setup/apps");
+    const data = await apiFetch("/api/setup/apps", options);
     results.innerHTML = data.items.map(item => {
       const installed = STATE.apps.some(app => app.name === item.id);
       const failed = item.status === "failed" && !installed;
@@ -2311,7 +2253,7 @@ async function loadInitialApps() {
       </div>`;
     }).join("") || '<div class="settings-row">初期導入の記録はありません。</div>';
   } catch (err) {
-    results.textContent = err.message;
+    if (err.name !== "AbortError") results.textContent = err.message;
   }
 }
 
@@ -2357,12 +2299,12 @@ async function checkReadiness(button) {
 
 let checkingTailscale = false;
 
-async function loadTailscaleStatus() {
+async function loadTailscaleStatus(options = {}) {
   const panel = document.getElementById("tailscaleStatus");
   if (checkingTailscale) return;
   checkingTailscale = true;
   try {
-    const data = await apiFetch("/api/tailscale/status");
+    const data = await apiFetch("/api/tailscale/status", options);
     const labels = { Running: "接続中", NeedsLogin: "未ログイン", NeedsMachineAuth: "端末の承認待ち",
                      Starting: "接続中…", Stopped: "停止中", NoState: "起動中",
                      unavailable: "状態を取得できません。起動状態とログを確認してください。" };
@@ -2375,67 +2317,81 @@ async function loadTailscaleStatus() {
       ${item.exit_requested || item.state === "NeedsMachineAuth" ? '<a class="btn btn-soft btn-sm" href="https://console.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Tailscale 管理画面</a>' : ""}
     </div>`).join("") || '<div class="settings-row">アプリストアから Tailscale を導入できます。</div>';
   } catch (err) {
-    panel.textContent = err.message;
+    if (err.name !== "AbortError") panel.textContent = err.message;
   } finally {
     checkingTailscale = false;
   }
 }
 
-async function loadSecurityAudit(notify = false) {
+async function loadSecurityAudit(notify = false, options = {}) {
   try {
-    STATE.audit = await apiFetch("/api/security/audit");
+    STATE.audit = await apiFetch("/api/security/audit", options);
     renderSecurityAudit();
     if (notify) showToast("安全性スキャンが完了しました", "success");
-  } catch (err) { showToast(err.message, "error"); }
+  } catch (err) { if (err.name !== "AbortError") showToast(err.message, "error"); }
 }
 
-let refreshing = false;
-let refreshQueued = false;
-let refreshQueuedNotify = false;
+let refreshing = null;
+
+function resetDashboardForLogin() {
+  refreshing?.controller.abort();
+  refreshing = null;
+  STATE.system = null;
+  STATE.apps = [];
+  STATE.catalog = [];
+  STATE.audit = null;
+  STATE.refreshedAt = { system: null, catalog: null, apps: null };
+  STATE.stale.clear();
+  STATE.cpuHistory = [];
+  STATE.memHistory = [];
+  document.getElementById("connectionNotice").classList.add("hidden");
+  document.getElementById("engineStatusText").textContent = "ログインが必要です";
+  document.getElementById("engineDot").className = "dot stopped";
+  document.getElementById("hostModel").textContent = "本体を確認中…";
+  for (const id of ["metricsGrid", "hostMeta", "sparkSvg", "sparkSummary", "runtimeSettingsList",
+                    "tailscaleStatus", "initialAppResults", "securitySummaryCard", "securityChecksList", "checksumsList"]) {
+    document.getElementById(id).replaceChildren();
+  }
+  renderAppsAndViews();
+}
 
 async function refreshAll(notify = false) {
-  if (refreshing) {
-    refreshQueued = true;
-    refreshQueuedNotify = refreshQueuedNotify || notify;
-    return;
-  }
-  refreshing = true;
+  if (document.getElementById("loginBackdrop").classList.contains("open")) return;
+  // Manual reloads and post-action refreshes supersede the previous batch.
+  refreshing?.controller.abort();
+  const labels = { system: "本体の情報", catalog: "カタログ", apps: "アプリ一覧" };
+  const controller = new AbortController();
+  const cycle = { controller, pending: new Set(Object.keys(labels)) };
+  refreshing = cycle;
   const notice = document.getElementById("connectionNotice");
   const indicator = document.getElementById("engineStatusText");
-  const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   const options = { signal: controller.signal };
   try {
-    // Isolate endpoint failures, but let a 401 immediately interrupt the whole refresh.
-    const labels = { system: "本体の情報", catalog: "カタログ", apps: "アプリ一覧" };
-    const results = await Promise.all(Object.keys(labels).map(async key => {
-      try {
-        const data = await apiFetch("/api/" + key, options);
-        const valid = key === "system"
-          ? data?.metrics?.memory && data.metrics.disk && data.server && typeof data.runtime?.engine === "string"
-          : Array.isArray(data?.items) && data.items.every(item =>
-              typeof item?.name === "string" && (key !== "apps" || typeof item.image === "string"));
-        if (!valid) return { key };
-        return { key, value: key === "system" ? data : data.items,
-                 time: new Date().toLocaleTimeString("ja-JP", { hour12: false }) };
-      } catch (err) {
-        if (err.message === "認証が必要です") throw err;
-        return { key };
-      }
-    }));
-    STATE.stale.clear();
-    for (const { key, value, time } of results) {
-      if (value === undefined) {
+    // Commit each successful result immediately, without waiting for its siblings.
+    await Promise.all(Object.keys(labels).map(async key => {
+      // A 401 or a newer refresh invalidates this cycle, not just one result.
+      const data = await apiFetch("/api/" + key, options).catch(() => null);
+      if (refreshing !== cycle) return;
+      cycle.pending.delete(key);
+      const valid = key === "system"
+        ? data?.metrics?.memory && data.metrics.disk && data.server && typeof data.runtime?.engine === "string"
+        : Array.isArray(data?.items) && data.items.every(item =>
+            typeof item?.name === "string" && (key !== "apps" || typeof item.image === "string"));
+      if (!valid) {
         STATE.stale.add(key);
+        if (key === "system") indicator.textContent = "本体の情報を再取得中";
       } else {
-        STATE[key] = value;
-        STATE.refreshedAt[key] = time;
+        STATE.stale.delete(key);
+        STATE[key] = key === "system" ? data : data.items;
+        STATE.refreshedAt[key] = new Date().toLocaleTimeString("ja-JP", { hour12: false });
+        if (key === "system") renderSystem();
       }
-    }
-    if (!STATE.stale.has("system")) renderSystem();
-    else indicator.textContent = "本体の情報を再取得中";
-    renderAppsAndViews();
-    if (STATE.stale.size === results.length) throw new Error("本体との通信が途切れました。");
+      if (key === "system" && STATE.apps.length) renderOverview();
+      else renderAppsAndViews();
+    }));
+    if (refreshing !== cycle) return;
+    if (STATE.stale.size === Object.keys(labels).length) throw new Error("本体との通信が途切れました。");
     notice.classList.toggle("hidden", !STATE.stale.size);
     if (STATE.stale.size) {
       const failed = [...STATE.stale].map(key => {
@@ -2445,30 +2401,23 @@ async function refreshAll(notify = false) {
       document.getElementById("connectionMessage").textContent = failed.join("、") + "を再取得中です。";
       if (notify) showToast("一部の情報を更新できませんでした", "error");
     }
-    if (STATE.view === "vpn") loadTailscaleStatus();
-    if (STATE.view === "security") await loadSecurityAudit(false);
-    if (STATE.view === "settings") await loadInitialApps();
-    if (notify && !STATE.stale.size) showToast("最新状態に更新しました", "info");
-  } catch (err) {
-    controller.abort();
-    if (err.message === "認証が必要です") {
-      notice.classList.add("hidden");
-      indicator.textContent = "ログインが必要です";
-    } else {
-      notice.classList.remove("hidden");
-      indicator.textContent = "接続を再試行中";
-      document.getElementById("connectionMessage").textContent = "本体との通信が途切れました。ZIP で起動した場合は起動した端末を開いたままにしてください。別の端末では同じ Wi-Fi に接続して「再接続」を押してください。";
-      if (notify) showToast(err.message, "error");
+    if (STATE.view === "vpn") await loadTailscaleStatus(options);
+    if (STATE.view === "security") await loadSecurityAudit(false, options);
+    if (STATE.view === "settings") await loadInitialApps(options);
+    if (refreshing === cycle && notify && !STATE.stale.size) {
+      const incomplete = STATE.apps.some(a => !knownStatus(a.status));
+      showToast(incomplete ? "一部のアプリの稼働状態は未確認です" : "最新状態に更新しました", "info");
     }
+  } catch (err) {
+    if (refreshing !== cycle) return;
+    controller.abort();
+    notice.classList.remove("hidden");
+    indicator.textContent = "接続を再試行中";
+    document.getElementById("connectionMessage").textContent = "本体との通信が途切れました。ZIP で起動した場合は起動した端末を開いたままにしてください。別の端末では同じ Wi-Fi に接続して「再接続」を押してください。";
+    if (notify) showToast(err.message, "error");
   } finally {
     clearTimeout(timer);
-    refreshing = false;
-    if (refreshQueued) {
-      const queuedNotify = refreshQueuedNotify;
-      refreshQueued = false;
-      refreshQueuedNotify = false;
-      await refreshAll(queuedNotify);
-    }
+    if (refreshing === cycle) refreshing = null;
   }
 }
 
@@ -2481,7 +2430,6 @@ document.addEventListener("click", (ev) => {
   if (!btn) return;
   const act = btn.dataset.action;
   if (act === "nav") switchView(btn.dataset.view);
-  else if (act === "sample") sampleRequest(btn.dataset.step);
   else if (act === "open-drawer") toggleDrawer(true);
   else if (act === "close-drawer") toggleDrawer(false);
   else if (act === "toggle-theme") toggleTheme();
@@ -2527,13 +2475,12 @@ document.addEventListener("click", (ev) => {
   else if (act === "rescan-security") loadSecurityAudit(true);
   else if (act === "open-auth-config") openAuthConfigModal();
   else if (act === "lock-now") {
-    apiFetch("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {}).finally(() => {
-      clearSampleSession();
-      sessionStorage.removeItem("pideck-session");
-      document.getElementById("loginBackdrop").classList.add("open");
-      document.getElementById("loginPassword")?.focus();
-      showToast("画面をロックしました", "info");
-    });
+    apiFetch("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});
+    sessionStorage.removeItem("pideck-session");
+    resetDashboardForLogin();
+    document.getElementById("loginBackdrop").classList.add("open");
+    document.getElementById("loginPassword")?.focus();
+    showToast("画面をロックしました", "info");
   }
   else if (act === "copy-lan-url") {
     const url = getLanUrl();

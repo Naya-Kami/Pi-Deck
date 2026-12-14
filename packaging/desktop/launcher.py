@@ -14,7 +14,7 @@ from tkinter import ttk
 PORT = 8090
 URL = f"http://127.0.0.1:{PORT}"
 SERVER = Path(__file__).with_name("server.py")
-PACKAGE = "https://github.com/Naya-Kami/Pi-Deck/raw/refs/heads/main/pideck-desktop.deb"
+PACKAGE = "https://github.com/Naya-Kami/Pi-Deck/releases"
 
 
 def dashboard_is_ready():

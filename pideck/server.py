@@ -9,6 +9,7 @@ import base64
 import getpass
 import hashlib
 import json
+import os
 import shutil
 import signal
 import socket
@@ -25,7 +26,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
-from dynamic_samples import SampleManager, SampleError, SessionExpired
+from dynamic_samples import CleanupPending, SampleManager, SampleError, SessionExpired
 from auth import AuthConfigError, AuthManager, LoginRateLimited
 from backup import restore_backup, write_backup
 from dashboard_tls import dashboard_tls
@@ -40,9 +41,10 @@ from verify_integrity import run_security_audit
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_INDEX = BASE_DIR / "static" / "index.html"
+SAMPLE_INDEX = BASE_DIR / "static" / "samples.html"
 MAX_BODY_BYTES = 1 * 1024 * 1024  # 1 MB
 MAX_ZIP_BYTES = 25 * 1024 * 1024  # 25 MB
-_CSP_CACHE: Optional[tuple[int, int, str]] = None
+_CSP_CACHE: Optional[tuple[Path, int, int, str]] = None
 _CSP_LOCK = threading.Lock()
 
 
@@ -67,15 +69,15 @@ def _cached_index_csp(path: Path, body: bytes) -> str:
     global _CSP_CACHE
     try:
         st = path.stat()
-        sig = (st.st_mtime_ns, st.st_size)
+        sig = (path, st.st_mtime_ns, st.st_size)
     except OSError:
         return _build_csp(body)
     with _CSP_LOCK:
-        if _CSP_CACHE is not None and _CSP_CACHE[:2] == sig:
-            return _CSP_CACHE[2]
+        if _CSP_CACHE is not None and _CSP_CACHE[:3] == sig:
+            return _CSP_CACHE[3]
     csp = _build_csp(body)
     with _CSP_LOCK:
-        _CSP_CACHE = (sig[0], sig[1], csp)
+        _CSP_CACHE = (*sig, csp)
     return csp
 
 
@@ -115,9 +117,12 @@ class PiDeckServer(ThreadingHTTPServer):
                 if self.registry_guard is not None:
                     self.registry_guard.close()
 
-    def __init__(self, server_address, handler_cls, runtime: ContainerRuntime, auth: AuthManager, bind_host: str, bind_port: int):
+    def __init__(self, server_address, handler_cls, runtime: Optional[ContainerRuntime], auth: AuthManager, bind_host: str, bind_port: int):
         super().__init__(server_address, handler_cls)
         self.runtime = runtime
+        # The trial never constructs the app registry, even before login.
+        self.trial = runtime is None
+        self.index = SAMPLE_INDEX if self.trial else STATIC_INDEX
         self.auth = auth
         self.is_loopback = ip_address(self.server_address[0]).is_loopback
         self.tls = None
@@ -318,7 +323,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         if parsed.path in ("/", "/index.html", "/api/health"):
-            if parsed.path != "/api/health" and not STATIC_INDEX.exists():
+            if parsed.path != "/api/health" and not self.server.index.exists():
                 self.send_response(404)
                 self.end_headers()
                 return
@@ -328,7 +333,7 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             self.send_header("X-Frame-Options", "SAMEORIGIN")
             self.send_header("Referrer-Policy", "no-referrer" if parsed.path == "/api/health" else "same-origin")
             if parsed.path != "/api/health":
-                self.send_header("Content-Security-Policy", _cached_index_csp(STATIC_INDEX, STATIC_INDEX.read_bytes()))
+                self.send_header("Content-Security-Policy", _cached_index_csp(self.server.index, self.server.index.read_bytes()))
             self.end_headers()
             return
         self.send_response(404)
@@ -343,12 +348,19 @@ class PiDeckHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path in ("/", "/index.html"):
-            self._send_html(STATIC_INDEX)
+            self._send_html(self.server.index)
             return
 
         if not self._check_cross_site_fetch():
             self._send_json({"error": "クロスサイトリクエストを拒否しました。"}, status=403)
             return
+
+        if self.server.trial:
+            if path == "/api/health":
+                return self._send_json({"ok": True, "mode": "dynamic-samples"})
+            # The trial page needs no metrics, catalog, backup or ordinary app API.
+            if path != "/api/auth/status":
+                return self._send_json({"error": "Not found"}, status=404)
 
         if path == "/api/health":
             self._send_json(
@@ -385,7 +397,6 @@ class PiDeckHandler(BaseHTTPRequestHandler):
                             "host": self.server.bind_host,
                             "port": self.server.bind_port,
                             "auth_enabled": self.server.auth.enabled,
-                            "dynamic_samples": self.server.samples is not None,
                             "password_required": self.server.auth.password_required,
                         },
                     }
@@ -464,22 +475,22 @@ class PiDeckHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._send_json({"error": str(exc)}, status=500)
 
-    def _dynamic_sample(self):
-        # Independent, strict gate. A normal loopback server may allow anonymous
-        # requests; this endpoint never does, including on first setup.
+    def _trial_origin(self):
         srv = self.server
-        if (srv.samples is None or not srv.is_loopback
-                or not ip_address(self.client_address[0]).is_loopback):
-            return self._send_json({"error": "動作確認は無効です。"}, status=404)
         host = self.headers.get("Host", "").lower()
         default_port = 443 if srv.tls else 80
         suffix = "" if srv.server_port == default_port else f":{srv.server_port}"
         origin = ("https://" if srv.tls else "http://") + host
-        if (host not in ("localhost" + suffix, "127.0.0.1" + suffix)
-                or self.headers.get_all("Origin") != [origin]
-                or len(self.headers.get_all("Host", [])) != 1
-                or len(self.headers.get_all("Authorization", [])) > 1):
-            return self._send_json({"error": "本体の管理画面から操作してください。"}, status=403)
+        return (srv.is_loopback and ip_address(self.client_address[0]).is_loopback
+                and host in ("localhost" + suffix, "127.0.0.1" + suffix)
+                and self.headers.get_all("Origin") == [origin]
+                and len(self.headers.get_all("Host", [])) == 1
+                and len(self.headers.get_all("Authorization", [])) <= 1)
+
+    def _dynamic_sample(self):
+        srv = self.server
+        if not srv.trial or srv.samples is None:
+            return self._send_json({"error": "動作確認は無効です。"}, status=404)
 
         def authorized():
             return srv.auth.enabled and self._is_authenticated()
@@ -516,6 +527,14 @@ class PiDeckHandler(BaseHTTPRequestHandler):
 
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if self.server.trial:
+            if path not in ("/api/auth/login", "/api/auth/logout", "/api/dynamic-samples"):
+                return self._send_json({"error": "Not found"}, status=404)
+            if not self._trial_origin():
+                return self._send_json({"error": "本体の管理画面から操作してください。"}, status=403)
+            if path == "/api/auth/logout" and not self._require_auth():
+                return
 
         if path == "/api/dynamic-samples":
             return self._dynamic_sample()
@@ -747,22 +766,86 @@ class PiDeckHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, status=500)
 
 
+def _trial_location(path: Path) -> bool:
+    """Protect both legacy default trials and marked custom trial directories."""
+    target = path.resolve()
+    dedicated = Path.home().resolve() / ".pideck-samples"
+    return target.is_relative_to(dedicated) or any(
+        (base / ".pideck-trial").exists() for base in (target, *target.parents))
+
+
+def _trial_directory(path: Path, *, initialize=False) -> Path:
+    """Never open a normal installation's registry or authentication in trial mode."""
+    default = Path.home() / ".pideck-samples"
+    target = path.resolve()
+    normal = [Path.home() / ".pideck"]
+    if os.getenv("PIDECK_DATA_DIR"):
+        normal.append(Path(os.environ["PIDECK_DATA_DIR"]))
+    error = "通常版とは別の試作専用フォルダーを指定してください。"
+    if path.is_symlink():
+        raise RuntimeError(error)
+    for ordinary in normal:
+        root = ordinary.resolve()
+        if target.is_relative_to(root) or root.is_relative_to(target):
+            raise RuntimeError(error)
+    # Reject existing registries and nested paths even for custom installations.
+    for base in (target, *target.parents):
+        if os.path.lexists(base / "state.json"):
+            raise RuntimeError(error)
+        if base != target and (base / "apps").is_dir() and (base / ".registry.lock").exists():
+            raise RuntimeError(error)
+    apps = target / "apps"
+    legacy = target == default.resolve() and not default.is_symlink()
+    if os.path.lexists(apps):
+        # Previous trials made an empty apps directory in the dedicated default.
+        if not legacy or apps.is_symlink() or not apps.is_dir() or any(apps.iterdir()):
+            raise RuntimeError(error)
+    marker = target / ".pideck-trial"
+    for name in (".registry.lock", ".pideck-trial", "auth.json", "auth.initialized"):
+        entry = target / name
+        if os.path.lexists(entry) and (entry.is_symlink() or not entry.is_file()
+                                      or entry.stat().st_nlink != 1):
+            raise RuntimeError(error)
+    if not marker.exists() and target.is_dir():
+        # Claim empty custom folders only. Accept the known legacy trial
+        # layout at its original location, never an ambiguous data folder.
+        allowed = {".registry.lock"}
+        if legacy:
+            allowed.update({"apps", "auth.json", "auth.initialized",
+                            "sample-python.count", "sample-node.count", "sample-php.count"})
+        if any(entry.name not in allowed for entry in target.iterdir()):
+            raise RuntimeError(error)
+    if (target / "auth.initialized").exists() and not (target / "auth.json").exists():
+        raise RuntimeError("試作用の auth.json が見つかりません。元の認証設定を確認してください。")
+    if initialize:
+        target.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not marker.exists():
+            marker.touch(mode=0o600, exist_ok=False)
+    return target
+
+
 def create_server(host: str, port: int, data_dir: Path, *, dynamic_samples=False) -> PiDeckServer:
     if dynamic_samples and (host != "127.0.0.1" or not sys.platform.startswith("linux")):
         raise RuntimeError("動作確認は Linux の --host 127.0.0.1 専用です。")
+    if dynamic_samples:
+        data_dir = _trial_directory(data_dir)
+    elif _trial_location(data_dir):
+        raise RuntimeError("試作専用のデータです。--dynamic-samples を指定してください。")
     with ExitStack() as guard:
         guard.enter_context(registry_writer(data_dir))
-        runtime = ContainerRuntime(data_dir=data_dir, reserved_ports=[port] if port > 0 else [])
+        runtime = None if dynamic_samples else ContainerRuntime(
+            data_dir=data_dir, reserved_ports=[port] if port > 0 else [])
         auth = AuthManager(config_path=data_dir / "auth.json")
         if dynamic_samples and not auth.enabled:
-            raise RuntimeError("先に --init-password で管理パスワードを設定してください。")
+            raise RuntimeError("先に --dynamic-samples --init-password で試作用パスワードを設定してください。")
         srv = PiDeckServer((host, port), PiDeckHandler, runtime=runtime, auth=auth, bind_host=host, bind_port=port)
         try:
-            runtime.protect_existing_sites()
+            if runtime is not None:
+                runtime.protect_existing_sites()
             srv.tls = dashboard_tls(data_dir, srv.server_address[0])
             srv.auth.password_required = dynamic_samples or srv.tls is not None or not srv.is_loopback
             if dynamic_samples:
-                srv.samples = SampleManager(runtime.data_dir)
+                srv.samples = SampleManager(data_dir)
         except BaseException:
             srv.server_close()
             raise
@@ -770,19 +853,36 @@ def create_server(host: str, port: int, data_dir: Path, *, dynamic_samples=False
     # Record actual ephemeral port if port=0 was passed
     actual_port = srv.server_address[1]
     srv.bind_port = actual_port
-    srv.runtime.reserved_ports.add(actual_port)
+    if srv.runtime is not None:
+        srv.runtime.reserved_ports.add(actual_port)
     return srv
 
 
 def main(default_host: str = "0.0.0.0") -> None:
     parser = argparse.ArgumentParser(description="PiDeck Raspberry Pi Server Manager")
-    parser.add_argument("--host", default=default_host, help="Bind address (default: %(default)s)")
-    parser.add_argument("--port", type=int, default=8090, help="HTTP port (default: 8090)")
-    parser.add_argument("--data-dir", default=str(Path.home() / ".pideck"), help="Data directory")
+    parser.add_argument("--host", help=f"Bind address (default: {default_host}, trial: 127.0.0.1)")
+    parser.add_argument("--port", type=int, help="HTTP port (default: 8090, trial: 8091)")
+    parser.add_argument("--data-dir", type=Path, help="Data directory (trial defaults to ~/.pideck-samples)")
     parser.add_argument("--managed", action="store_true", help="Check the installation at service startup")
     parser.add_argument("--init-password", action="store_true", help="Set the first management password locally and exit")
     parser.add_argument("--dynamic-samples", action="store_true", help="Enable local fixed-language samples only")
     args = parser.parse_args()
+    if args.host is None:
+        args.host = "127.0.0.1" if args.dynamic_samples else default_host
+    if args.port is None:
+        args.port = 8091 if args.dynamic_samples else 8090
+    if args.data_dir is None:
+        args.data_dir = Path.home() / (".pideck-samples" if args.dynamic_samples else ".pideck")
+    if args.dynamic_samples:
+        if args.managed or args.host != "127.0.0.1" or not sys.platform.startswith("linux"):
+            parser.error("動作確認は Linux の本体専用です。--host 127.0.0.1 を使い、--managed を外してください。")
+        if args.init_password:
+            try:
+                args.data_dir = _trial_directory(args.data_dir, initialize=True)
+            except (OSError, RuntimeError) as exc:
+                parser.exit(1, f"{exc}\n")
+    elif args.init_password and _trial_location(args.data_dir):
+        parser.error("試作専用のデータです。--dynamic-samples を指定してください。")
 
     if args.init_password:
         try:
@@ -808,11 +908,14 @@ def main(default_host: str = "0.0.0.0") -> None:
         raise SystemExit(1)
     try:
         srv = create_server(args.host, args.port, Path(args.data_dir), dynamic_samples=args.dynamic_samples)
-    except RuntimeError as exc:
+    except (RuntimeError, OSError) as exc:
+        if isinstance(exc, OSError) and not args.dynamic_samples:
+            # The standard ZIP launcher provides its own address-in-use guidance.
+            raise
         parser.exit(1, f"{exc}\n")
-    if srv.runtime.engine == "unavailable":
+    if srv.runtime is not None and srv.runtime.engine == "unavailable":
         print(f"[PiDeck] Docker / Podman を確認してください。導入手順 {PROJECT_URL}", flush=True)
-    mode = srv.runtime.engine.upper()
+    mode = "LOCAL SAMPLES" if args.dynamic_samples else srv.runtime.engine.upper()
     print("==========================================")
     print(f"  PiDeck Server Manager v1.8.1  [{mode}]")
     scheme = "https" if srv.tls else "http"
@@ -831,6 +934,8 @@ def main(default_host: str = "0.0.0.0") -> None:
     finally:
         try:
             srv.server_close()
+        except CleanupPending:
+            parser.exit(1, "試作サーバーを終了しましたが、停止を確認できません。再起動前に Docker の状態を確認してください。\n")
         finally:
             if manage_signal:
                 signal.signal(signal.SIGTERM, previous)

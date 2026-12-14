@@ -4,7 +4,7 @@ Raspberry Pi OS を主な対象にした自宅サーバー管理画面です。�
 
 ## Raspberry Pi に常設してスマホや別の PC から管理する
 
-Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オフライン版 `pideck-rpi-offline.zip` には Docker・Avahi の依存パッケージと、ARM64 の Nginx・Tailscale・Uptime Kuma が入っています。Trixie 以外や標準版 `pideck-rpi-server.zip` を使う場合は、セットアップが不足分をオンラインで取得します。Tailscale のアカウントへの接続や、アプリストアから追加するイメージの取得にはネット接続が必要です。[GitHub Releases](https://github.com/Naya-Kami/Pi-Deck/releases) · [標準版 ZIP](https://github.com/Naya-Kami/Pi-Deck/raw/refs/heads/main/pideck-rpi-server.zip)
+Raspberry Pi OS **64-bit（Trixie）** を主な対象にしています。オフライン版 `pideck-rpi-offline.zip` には Docker・Avahi の依存パッケージと、ARM64 の Nginx・Tailscale・Uptime Kuma が入っています。Trixie 以外や標準版 `pideck-rpi-server.zip` を使う場合は、セットアップが不足分をオンラインで取得します。Tailscale のアカウントへの接続や、アプリストアから追加するイメージの取得にはネット接続が必要です。[GitHub Releases](https://github.com/Naya-Kami/Pi-Deck/releases) の同じバージョンの Assets から選んでください。旧リリースはその版の説明書を使ってください。
 
 1. Raspberry Pi Imager で Raspberry Pi OS を書き込み、離れた PC から作業する場合は「リモートアクセス」で SSH を有効にします。Imager で設定したユーザー名とホスト名を使います。[Raspberry Pi Imager](https://www.raspberrypi.com/documentation/computers/imager.html)
 2. PC から ZIP を Pi に送って SSH で接続します。`USER` と `HOST` は自分の設定に置き換えてください。`HOST.local` が見つからない場合は Pi の LAN IP を使います。
@@ -49,7 +49,7 @@ sudo openssl x509 -in /var/lib/pideck/tls/server.crt -noout -fingerprint -sha256
 
 **Ubuntu・Debian・Raspberry Pi OS でデスクトップを使っている方は、初回は `pideck-desktop.deb`、次回からはアプリ一覧の「PiDeck」を開きます。**
 
-1. **[pideck-desktop.deb をダウンロード](https://github.com/Naya-Kami/Pi-Deck/raw/refs/heads/main/pideck-desktop.deb)**
+1. 対象バージョンの [GitHub Releases](https://github.com/Naya-Kami/Pi-Deck/releases) の Assets に `pideck-desktop.deb` がある場合はダウンロードします。
 2. ファイル管理アプリで「ダウンロード」を開き、**`pideck-desktop.deb` をダブルクリック**します。「インストール」を押します。パスワードを求められたら、Linux の管理者パスワードを入力します。
 3. **アプリ一覧で「PiDeck」と検索してクリック**します。ブラウザに PiDeck の「ホーム」が表示されたら起動完了です。ブラウザが開かないときは、小さな PiDeck ウィンドウの **「管理画面を開く」** を押してください。
 
@@ -66,21 +66,17 @@ sudo openssl x509 -in /var/lib/pideck/tls/server.crt -noout -fingerprint -sha256
 3. **「ページを公開」→「ページを開く」** を押します。入力した文章がブラウザに表示されたら完了です。ページは同じネットワークの端末からも開ける場合があります。
 4. 書き直すときは、ホームの対象ページで **「ページを編集」→「変更を保存」** を押します。同じアドレスで内容が更新されます。
 
-### GitHub の「Code → Download ZIP」で保存した場合
+### GitHub のソースから試す場合
 
-保存した `Pi-Deck-main.zip` を展開し、**`README.md` と `pideck-desktop.deb` が並ぶフォルダー**を開きます。デスクトップ版を使う場合は、中にある **`pideck-desktop.deb`** をダブルクリックして上の手順に進んでください。
-
-Python 3.10 以上がある Linux では、インストールせずに、このフォルダーからも起動できます。フォルダーの余白を右クリックして「端末で開く」を選び、次の1行を入力して Enter を押します。Git で取得したフォルダーでも同じです。
+「Code → Download ZIP」はソースです。展開したソースに旧 ZIP や Deb があっても、そのファイルは新しいソースの動作確認には使いません。`pideck/server.py` が見えるソースのルートで次を実行し、端末に表示された URL を同じ本体のブラウザーで開きます。
 
 ```sh
-python3 .
+python3 -u pideck/server.py --host 127.0.0.1 --port 8090
 ```
-
-最後のドット（`.`）まで入力します。端末を開いたまま、**同じ本体のブラウザで [PiDeck の管理画面](http://127.0.0.1:8090) を開きます**。
 
 ### 配布ファイル `pideck-rpi-server.zip` だけを保存した場合
 
-[サーバー版 ZIP をダウンロード](https://github.com/Naya-Kami/Pi-Deck/raw/refs/heads/main/pideck-rpi-server.zip)し、保存先のフォルダーで「端末で開く」を選びます。Python 3.10 以上なら ZIP のまま次の1行で起動できます。
+[GitHub Releases](https://github.com/Naya-Kami/Pi-Deck/releases) から対象バージョンのサーバー版 ZIP を取得し、保存先のフォルダーで「端末で開く」を選びます。Python 3.10 以上なら ZIP のまま次の1行で起動できます。
 
 ```sh
 python3 pideck-rpi-server.zip

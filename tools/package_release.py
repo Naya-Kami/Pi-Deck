@@ -35,13 +35,19 @@ def check_image(path: Path, image: str) -> None:
             raise ValueError(f"{path} is not a Linux ARM64 image")
 
 
-def package(assets: Path, output: Path, profile: str) -> None:
-    files = {
+def source_files() -> dict[str, Path]:
+    return {
         file.relative_to(APP).as_posix(): file
         for file in APP.rglob("*")
         if file.is_file() and "__pycache__" not in file.parts and "offline" not in file.relative_to(APP).parts
         and file.suffix != ".pyc" and file.name != "release-manifest.json"
     }
+
+
+def package(assets: Path, output: Path, profile: str) -> None:
+    if output.resolve() in (REPO / "pideck-rpi-server.zip", REPO / "pideck-desktop.deb"):
+        raise ValueError("Choose a separate output directory instead of overwriting tracked assets")
+    files = source_files()
     expected = {name: checksum(path) for name, path in sorted(files.items())}
     media = {}
     images = {}

@@ -73,11 +73,16 @@ def main() -> None:
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
+    # The tracked archive is a cache of two image tars, never an app/release input.
     with ZipFile(REPO / "pideck-rpi-server.zip") as standard:
+        images = json.loads(standard.read("pideck/release-manifest.json"))["images"]
         for name in ("nginx", "tailscale"):
             target = args.output / f"{name}-arm64.tar"
             with standard.open(f"pideck/offline/{target.name}") as source, target.open("wb") as out:
                 shutil.copyfileobj(source, out)
+            if (images[name]["file"] != f"offline/{target.name}"
+                    or checksum(target) != images[name]["sha256"]):
+                raise ValueError(f"Cached image checksum mismatch: {target.name}")
     fetch_packages(args.output / "apt")
     fetch_kuma(args.crane.resolve(), args.output / "uptime-kuma-arm64.tar")
 

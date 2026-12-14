@@ -103,11 +103,12 @@ def _require_session(authorized):
 def _docker(config: Path):
     # Do not forward the operator's Docker context, credentials or proxy settings.
     binary = shutil.which("docker")
-    if sys.platform.startswith("linux") and binary:
-        for path in (Path(f"/run/user/{os.getuid()}/docker.sock"), Path("/var/run/docker.sock")):
-            if path.is_socket():
-                return [str(Path(binary).resolve()), "--config", str(config), "--host", f"unix://{path}"]
-    raise SampleError("ローカルの Linux Docker が必要です。ホスト上では代わりに実行しません。")
+    if not sys.platform.startswith("linux") or not binary:
+        raise SampleError("ローカルの Linux Docker CLI が必要です。ホスト上では代わりに実行しません。")
+    for path in (Path(f"/run/user/{os.getuid()}/docker.sock"), Path("/var/run/docker.sock")):
+        if path.is_socket():
+            return [str(Path(binary).resolve()), "--config", str(config), "--host", f"unix://{path}"]
+    raise SampleError("本体の Docker ソケットがありません。Docker Engine の起動状態を確認してください。")
 
 
 _DOCKER_ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C"}
@@ -136,7 +137,6 @@ class DockerWorker:
         self.cidfile = Path(self.tmp.name) / "cid"
         self.proc = None
         self.label = "io.pideck.sample=" + secrets.token_hex(16)
-        self.verify_removal = False
         try:
             self.docker = _docker(Path(self.tmp.name))
             self.proc = subprocess.Popen(
@@ -178,8 +178,8 @@ class DockerWorker:
         return self._read(4)
 
     def close(self):
-        # An abnormal CLI exit is not proof that the container was removed.
-        # Keep the private config/ID until removal can be confirmed.
+        # Even a clean CLI exit is not confirmation of removal. Keep the
+        # private config/ID until the daemon confirms that our worker is gone.
         if self.proc is None:
             self.tmp.cleanup()
             return
@@ -187,19 +187,16 @@ class DockerWorker:
             try:
                 self.proc.stdin.close()
             except OSError:
-                self.verify_removal = True
+                pass
             try:
-                status = self.proc.wait(timeout=3)
+                self.proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
-                self.verify_removal = True
                 self.proc.kill()
-                status = self.proc.wait(timeout=3)
+                self.proc.wait(timeout=3)
             finally:
                 self.proc.stdout.close()
-            if status != 0 or self.verify_removal:
-                self._confirm_removal()
+            self._confirm_removal()
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            self.verify_removal = True
             raise CleanupPending(self) from exc
         self.proc = None
         self.tmp.cleanup()
@@ -299,7 +296,15 @@ class SampleManager:
                     self._stop()
                 elif self.active:
                     raise SampleError("起動中の言語を選んでください。")
-            count = self._count(language)
+            try:
+                count = self._count(language)
+            except (OSError, SampleError):
+                if action not in ("status", "stop"):
+                    raise
+                # Do not confuse a failed read with a failed stop. Never
+                # invent a zero or overwrite the existing counter file.
+                return {"language": language, "active": self.active, "count": None,
+                        "counter_error": "保存した回数を読み取れません。ファイルを確認してください。"}
             if action == "start":
                 if self.active and self.active != language:
                     raise SampleError("起動中のサンプルを先に停止してください。")
@@ -334,16 +339,35 @@ class SampleManager:
             self.lock.release()
 
 
-def prepare(language):
+def _probe(docker):
+    """Check the exact Unix socket used by the worker, never a remote context."""
+    try:
+        result = subprocess.run([*docker, "version", "--format", "{{.Server.Version}}"],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=8,
+                                env=_DOCKER_ENV, check=True)
+        if not result.stdout.strip():
+            raise SampleError("Docker Engine のバージョンを取得できません。")
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SampleError(f"{docker[-1]} に接続できません。Docker Engine と接続権限を確認してください。") from exc
+
+
+def prepare(language=None):
     """Only the explicit local setup command may download one pinned image."""
     with tempfile.TemporaryDirectory(prefix="pideck-prepare-") as tmp:
-        subprocess.run([*_docker(Path(tmp)), "pull", SAMPLES[language].image],
+        docker = _docker(Path(tmp))
+        _probe(docker)
+        if language is None:
+            print(f"Docker Engine に接続できました（{docker[-1]}）。実行制限・イメージは未確認です。")
+            return
+        subprocess.run([*docker, "pull", SAMPLES[language].image],
                        env=_DOCKER_ENV, check=True, timeout=600)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="動作確認用の公式イメージを1つ準備します。")
-    parser.add_argument("--prepare", choices=list(SAMPLES), required=True)
+    parser = argparse.ArgumentParser(description="動作確認用の Docker への接続を確認します。")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--prepare", choices=list(SAMPLES), help="指定した公式イメージを取得")
+    mode.add_argument("--check", action="store_true", help="ダウンロードなしで接続だけを確認")
     try:
         prepare(parser.parse_args().prepare)
     except SampleError as exc:

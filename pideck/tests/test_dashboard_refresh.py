@@ -59,6 +59,117 @@ class DashboardRefreshTest(unittest.TestCase):
     def text(self, element):
         return self.page.locator("#" + element).text_content()
 
+    def hold_next_responses(self, *names):
+        # Pause after the network reply, even if a later refresh aborts its request.
+        # This tests stale completions, not just Chromium's cancellation behavior.
+        self.page.evaluate("""names => {
+            const original = window.fetch;
+            const held = new Set(names);
+            window.replies = [];
+            window.fetch = async (url, options) => {
+                if (!held.delete(url.pathname.split("/").pop())) return original(url, options);
+                const response = await original(url, options);
+                const body = await response.text();
+                await new Promise(resolve => window.replies.push(resolve));
+                return new Response(body, {status: response.status});
+            };
+            window.olderRefresh = refreshAll(true);
+        }""", list(names))
+        self.page.wait_for_function("n => window.replies.length === n", arg=len(names), timeout=3000)
+
+    def release_responses(self):
+        self.page.evaluate("() => { window.replies.forEach(resume => resume()); return window.olderRefresh; }")
+        self.assertFalse(self.errors)
+
+    def test_indeterminate_and_mixed_app_counts(self):
+        apps = self.responses["apps"]["items"]
+        apps[0]["status"] = "unknown"
+        apps.append({"name": "vpn", "image": "tailscale", "status": "unknown", "category": "vpn"})
+        self.open()
+        self.assertIn("稼働数 未確認（2 件）", self.text("refreshSummary"))
+        self.assertEqual("—", self.text("runningCountBadge"))
+        self.assertIn("稼働数 未確認", self.text("ccGrid"))
+        self.assertIn("接続状態 未確認", self.text("ccGrid"))
+        self.assertNotIn("稼働中 0", self.text("ccGrid"))
+        self.assertNotIn("未設定", self.text("ccGrid"))
+        apps.append({"name": "bravo", "image": "nginx", "category": "web", "status": "running"})
+        self.refresh()
+        self.assertIn("稼働中 1 件・未確認 2 件", self.text("refreshSummary"))
+        self.assertIn("稼働中 1 件・未確認 1 件", self.text("ccGrid"))
+        self.assertEqual("1+", self.text("runningCountBadge"))
+        apps[0]["status"] = "exited"
+        apps[1]["status"] = "running"
+        self.refresh()
+        self.assertEqual("2", self.text("runningCountBadge"))
+        self.assertNotIn("暗号化接続オンライン", self.text("ccGrid"))
+        self.responses["system"]["metrics"]["tailscale_host"] = {"connected": True, "ip": "100.64.0.1"}
+        self.refresh()
+        self.assertIn("Tailscale 接続中", self.text("ccGrid"))
+
+    def test_cpu_renders_before_slow_apps_and_catalog(self):
+        self.open()
+        self.responses["system"]["metrics"]["cpu_percent"] = 64
+        self.hold_next_responses("apps", "catalog")
+        self.page.wait_for_function("document.getElementById('metricsGrid').textContent.includes('64%')",
+                                    timeout=2000)
+        self.assertIn("稼働数 確認中", self.text("refreshSummary"))
+        self.assertEqual("—", self.text("runningCountBadge"))
+        self.assertNotIn("最新状態", self.text("toastStack"))
+        self.release_responses()
+        self.assertIn("稼働中 1 件", self.text("refreshSummary"))
+        self.assertEqual([9, 64], self.page.evaluate("STATE.cpuHistory"))
+
+    def test_superseded_replies_cannot_overwrite_or_lock(self):
+        self.open()
+        self.responses["system"]["metrics"]["cpu_percent"] = 77
+        self.responses["catalog"] = 401
+        self.hold_next_responses("system", "apps", "catalog")
+        self.responses["system"]["metrics"]["cpu_percent"] = 36
+        self.responses.update(apps={"items": []}, catalog={"items": []})
+        self.page.set_viewport_size({"width": 1280, "height": 800})
+        self.page.locator(".topbar-refresh-btn").click()
+        self.page.wait_for_function("!refreshing", timeout=2000)
+        self.release_responses()
+        self.assertTrue(self.page.locator("#loginBackdrop").is_hidden())
+        self.assertIn("36%", self.text("metricsGrid"))
+        self.assertEqual([9, 36], self.page.evaluate("STATE.cpuHistory"))
+        self.assertNotIn("alpha", self.text("homeAppsGrid"))
+
+    def test_lock_cancels_late_results_and_relogin_starts_clean(self):
+        self.responses["system"]["server"]["auth_enabled"] = True
+        self.responses.update(logout={}, login={"token": "new-session"})
+        self.open()
+        self.responses["system"]["metrics"]["cpu_percent"] = 91
+        self.hold_next_responses("system", "apps")
+        self.page.locator('.dock-btn[data-view="settings"]').click()
+        self.page.locator("#lockNowBtn").click()
+        self.release_responses()
+        self.assertTrue(self.page.locator("#loginBackdrop").is_visible())
+        self.assertEqual("", self.text("metricsGrid"))
+        self.assertNotIn("alpha", self.text("homeAppsGrid"))
+        self.assertEqual([], self.page.evaluate("STATE.cpuHistory"))
+        self.responses["system"]["metrics"]["cpu_percent"] = 48
+        self.page.locator("#loginPassword").fill("fixture passphrase")
+        self.page.locator('[data-action="submit-login"]').click()
+        self.page.wait_for_function("!refreshing && STATE.system?.metrics.cpu_percent === 48", timeout=2000)
+        self.assertEqual([48], self.page.evaluate("STATE.cpuHistory"))
+        self.assertTrue(self.page.locator("#loginBackdrop").is_hidden())
+        self.assertFalse(self.errors)
+
+    def test_mobile_quick_search(self):
+        self.open()
+        for width in [320, 375, 540, 768]:
+            with self.subTest(width=width):
+                self.page.set_viewport_size({"width": width, "height": 667})
+                button = self.page.get_by_role("button", name="クイック検索")
+                self.assertTrue(button.locator("svg").is_visible())
+                button.click()
+                self.page.locator("#spotlightInput").fill("alpha")
+                self.assertIn("alpha", self.text("spotlightResults"))
+                self.page.keyboard.press("Escape")
+                self.assertFalse(self.page.evaluate("document.body.scrollWidth > innerWidth"))
+        self.assertFalse(self.errors)
+
     def test_secondary_failures_recovery_and_no_duplicate_metrics(self):
         self.open()
         self.assertIn("9%", self.text("metricsGrid"))
