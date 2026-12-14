@@ -484,7 +484,37 @@
     .spotlight-trigger span:first-child { display: none; }
     .toast-stack { left: 16px; right: 16px; max-width: none; }
   }
-  @media (max-width: 480px) { .metrics-grid { grid-template-columns: 1fr; } }
+  /* Keep the overview ahead of the app list, even on a small phone. */
+  .host-info, .metric-card > div:last-child { min-width: 0; overflow-wrap: anywhere; }
+  .host-banner { padding: 14px 18px; margin-bottom: 12px; gap: 10px; }
+  .host-banner .host-info { flex: 1 1 180px; }
+  .host-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .home-publish { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .home-publish .btn { min-height: 40px; }
+  .host-details { margin-top: 12px; padding: 0 16px; }
+  .host-details summary { padding: 13px 0; cursor: pointer; font-size: 14px; font-weight: 600; }
+  .host-details .meta-chip, #homeLanCopy { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  #homeLanCopy { margin-top: 10px; }
+  .host-details .spark-card { margin: 12px 0 16px; padding: 0; }
+  .metric-value, #refreshSummary { font-variant-numeric: tabular-nums; }
+  @media (max-width: 1220px) {
+    .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .metric-card { padding: 12px; gap: 10px; }
+  }
+  @media (max-width: 540px) {
+    .topbar-actions .spotlight-trigger { display: none; }
+    .host-banner { padding: 12px 14px; }
+    .host-info h2 { font-size: 16px; }
+    .metric-card { padding: 11px 9px; gap: 7px; }
+    .metric-card .metric-value { font-size: 16px; }
+    .metric-card .metric-sub { font-size: 11px; }
+    .ring-wrap, .ring-wrap svg { width: 44px; height: 44px; }
+    .ring-label { font-size: 10px; }
+    .apps-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 359px) {
+    .metric-card { flex-direction: column; align-items: flex-start; }
+  }
 
   .zip-dropzone {
     border: 2px dashed var(--border-strong);
@@ -617,16 +647,31 @@
         <div class="host-banner">
           <div class="host-info">
             <h2 id="hostModel">本体を確認中…</h2>
-            <div class="host-meta" id="hostMeta"></div>
-            <button type="button" class="btn btn-soft btn-sm hidden" id="homeLanCopy" data-action="copy-lan-url" style="margin-top:8px"></button>
+            <p id="refreshSummary" class="section-sub">本体の情報を取得中…</p>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <div class="host-actions">
             <button class="btn btn-primary btn-sm" data-action="nav" data-view="store">アプリを追加</button>
             <button class="btn btn-sm" data-action="nav" data-view="security">安全性チェック</button>
           </div>
         </div>
+        <div class="metrics-grid" id="metricsGrid"></div>
+        <details class="card host-details" id="hostDetails">
+          <summary>接続情報と負荷の推移</summary>
+          <div class="host-meta" id="hostMeta"></div>
+          <button type="button" class="btn btn-soft btn-sm hidden" id="homeLanCopy" data-action="copy-lan-url"></button>
+          <div class="spark-card">
+            <div>
+              <div class="metric-title">CPU・メモリの推移</div>
+              <div class="metric-sub" id="sparkSummary">負荷の情報を取得中…</div>
+            </div>
+            <svg class="spark-svg" id="sparkSvg" viewBox="0 0 300 54" preserveAspectRatio="none" aria-hidden="true"></svg>
+          </div>
+        </details>
+        <div class="home-publish">
+          <button class="btn btn-sm" data-action="compose-page">Web ページを作る</button>
+          <button class="btn btn-sm" data-action="trigger-zip-deploy">ZIP からサイトを公開</button>
+        </div>
 
-        <p id="refreshSummary" class="section-sub" style="margin:8px 0 14px">本体の情報を取得中…</p>
         <div class="section-head">
           <div>
             <h3 class="section-title">この本体のアプリ</h3>
@@ -637,16 +682,6 @@
         <div class="apps-grid" id="homeAppsGrid"></div>
 
         <div class="cc-grid" id="ccGrid"></div>
-        <div class="metrics-grid" id="metricsGrid"></div>
-
-        <div class="card spark-card">
-          <div>
-            <div class="metric-title">リアルタイム負荷推移（CPU / メモリ）</div>
-            <div class="metric-sub" id="sparkSummary">直近のCPU・メモリ推移を表示しています</div>
-          </div>
-          <svg class="spark-svg" id="sparkSvg" viewBox="0 0 300 54" preserveAspectRatio="none"></svg>
-        </div>
-
       </section>
 
       <!-- WEB SERVERS -->
@@ -1062,12 +1097,17 @@ function renderSparkline() {
     const y = 50 - (Math.max(0, Math.min(100, v)) / 100) * 44;
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   }).join(" ");
+  const firstDot = (values, color) => values.length === 1
+    ? `<circle cx="3" cy="${50 - Math.max(0, Math.min(100, values[0])) * .44}" r="2.5" fill="${color}" />`
+    : "";
   document.getElementById("sparkSvg").innerHTML = `
+    ${firstDot(STATE.cpuHistory, "var(--blue)")}
+    ${firstDot(STATE.memHistory, "var(--indigo)")}
     <polyline fill="none" stroke="var(--indigo)" stroke-width="2" stroke-dasharray="4 3" opacity="0.65" points="${toPoints(STATE.memHistory)}" />
     <polyline fill="none" stroke="var(--blue)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" points="${toPoints(STATE.cpuHistory)}" />
   `;
-  const lastCpu = STATE.cpuHistory[STATE.cpuHistory.length - 1];
-  const lastMem = STATE.memHistory[STATE.memHistory.length - 1];
+  const lastCpu = STATE.system.metrics.cpu_percent;
+  const lastMem = STATE.system.metrics.memory.percent;
   document.getElementById("sparkSummary").textContent = `青線: CPU ${lastCpu == null ? "取得不可" : lastCpu + "%"} ／ 破線: メモリ ${lastMem == null ? "取得不可" : lastMem + "%"}`;
 }
 
@@ -1110,6 +1150,7 @@ function renderSystem() {
   pillDot.className = rt.engine === "unavailable" ? "dot stopped" : "dot";
   pillText.textContent = rt.engine === "unavailable" ? "Docker / Podman を確認してください" : `稼働中: ${rt.engine.toUpperCase()}`;
 
+  const capacity = item => item.total_gb == null ? "" : "合計 " + item.total_gb + " GB";
   const tempVal = m.temperature_c != null ? m.temperature_c : 0;
   const tempPct = Math.min(100, (tempVal / 85) * 100);
   const tempColor = tempVal >= 70 ? "var(--red)" : tempVal >= 58 ? "var(--orange)" : "var(--green)";
@@ -1121,7 +1162,7 @@ function renderSystem() {
     </div>
     <div class="card metric-card">
       ${ringSvg(m.memory.percent, "var(--indigo)", m.memory.percent == null ? "--" : `${Math.round(m.memory.percent)}%`)}
-      <div><div class="metric-title">メモリ</div><div class="metric-value">${m.memory.used_gb == null ? "取得不可" : m.memory.used_gb + " GB"}</div><div class="metric-sub">合計 ${m.memory.total_gb == null ? "取得不可" : m.memory.total_gb + " GB"}</div></div>
+      <div><div class="metric-title">メモリ</div><div class="metric-value">${m.memory.used_gb == null ? "取得不可" : m.memory.used_gb + " GB"}</div><div class="metric-sub">${capacity(m.memory)}</div></div>
     </div>
     <div class="card metric-card">
       ${ringSvg(tempPct, tempColor, m.temperature_c != null ? `${Math.round(tempVal)}°` : "--")}
@@ -1129,7 +1170,7 @@ function renderSystem() {
     </div>
     <div class="card metric-card">
       ${ringSvg(m.disk.percent, "var(--teal)", m.disk.percent == null ? "--" : `${Math.round(m.disk.percent)}%`)}
-      <div><div class="metric-title">ストレージ</div><div class="metric-value">${m.disk.used_gb == null ? "取得不可" : m.disk.used_gb + " GB"}</div><div class="metric-sub">合計 ${m.disk.total_gb == null ? "取得不可" : m.disk.total_gb + " GB"}</div></div>
+      <div><div class="metric-title">ストレージ</div><div class="metric-value">${m.disk.used_gb == null ? "取得不可" : m.disk.used_gb + " GB"}</div><div class="metric-sub">${capacity(m.disk)}</div></div>
     </div>
   `;
 
@@ -1274,7 +1315,7 @@ function renderAppsAndViews() {
   document.getElementById("runningCountBadge").textContent = appCount;
   document.getElementById("catalogCountBadge").textContent = STATE.stale.has("catalog") ? "—" : String(STATE.catalog.length);
   const stamp = STATE.refreshedAt.system;
-  const device = stamp ? `本体 ${stamp}${STATE.stale.has("system") ? "（前回値）" : " 更新"}` : "本体 未取得";
+  const device = stamp ? `最終更新 ${stamp}${STATE.stale.has("system") ? "（前回値）" : ""}` : "本体 未取得";
   const apps = STATE.stale.has("apps") ? "稼働数 未確認" : `稼働中 ${runningCount} 件`;
   document.getElementById("refreshSummary").textContent = `${device} ／ ${apps}`;
 

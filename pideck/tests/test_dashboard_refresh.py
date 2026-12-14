@@ -100,6 +100,61 @@ class DashboardRefreshTest(unittest.TestCase):
         self.assertTrue(self.page.locator("#connectionNotice").is_hidden())
         self.assertNotIn("前回値", self.text("refreshSummary"))
 
+    def test_home_overview_and_collapsible_history(self):
+        system = self.responses["system"]
+        system["server"]["host"] = "0.0.0.0"
+        system["metrics"].update(model="Raspberry Pi 5 Model B Rev 1.0",
+                                 lan_ip="192.168.1.20", arch="aarch64",
+                                 memory={"used_gb": 1.68, "total_gb": 8, "percent": 21},
+                                 disk={"used_gb": 119.78, "total_gb": 479.12, "percent": 25})
+        self.responses["apps"]["items"] *= 12
+        self.open()
+        self.assertIn("稼働中 12 件", self.text("refreshSummary"))
+        self.assertIn("最終更新", self.text("refreshSummary"))
+        cards = self.page.locator("#metricsGrid .metric-card")
+        self.assertEqual(cards.count(), 4)
+        for label in ["9%", "1.68 GB", "119.78 GB", "46 °C"]:
+            self.assertIn(label, self.text("metricsGrid"))
+        for width, height in [(375, 812), (375, 667), (320, 568), (1280, 800)]:
+            with self.subTest(width=width):
+                self.page.set_viewport_size({"width": width, "height": height})
+                for selector in ["#refreshSummary", "#metricsGrid"]:
+                    box = self.page.locator(selector).bounding_box()
+                    self.assertGreaterEqual(box["y"], 0)
+                    self.assertLessEqual(box["y"] + box["height"], height - 75)
+                self.assertFalse(self.page.evaluate("document.body.scrollWidth > innerWidth"))
+        self.page.set_viewport_size({"width": 375, "height": 667})
+        details = self.page.locator("#hostDetails")
+        self.assertTrue(self.page.locator("#homeLanCopy").is_hidden())
+        self.assertTrue(self.page.locator("#sparkSvg").is_hidden())
+        details.locator("summary").click()
+        self.assertTrue(self.page.locator("#homeLanCopy").is_visible())
+        self.assertIn("192.168.1.20:8090", self.text("homeLanCopy"))
+        self.assertTrue(self.page.locator("#sparkSvg").is_visible())
+        self.assertEqual(self.page.locator("#sparkSvg circle").count(), 2)
+        system["metrics"].update(cpu_percent=None, temperature_c=None)
+        self.refresh()
+        self.assertTrue(details.evaluate("el => el.open"))
+        self.assertIn("CPU 取得不可", self.text("sparkSummary"))
+        self.assertNotIn("正常範囲", self.text("metricsGrid"))
+        self.assertIn("取得不可", cards.filter(has_text="CPU温度").inner_text())
+        self.assertFalse(self.page.evaluate("document.body.scrollWidth > innerWidth"))
+        details.locator("summary").click()
+        self.assertTrue(self.page.locator("#sparkSvg").is_hidden())
+
+    def test_home_shortcuts(self):
+        self.open()
+        home = self.page.locator("#view-home")
+        home.get_by_role("button", name="Web ページを作る", exact=True).first.click()
+        self.assertTrue(self.page.locator("#pageForm").is_visible())
+        self.page.keyboard.press("Escape")
+        with self.page.expect_file_chooser(timeout=3000) as chooser:
+            home.get_by_role("button", name="ZIP からサイトを公開", exact=True).click()
+        self.assertEqual(chooser.value.element.get_attribute("id"), "deployZipInput")
+        home.get_by_role("button", name="アプリを追加", exact=True).click()
+        self.assertTrue(self.page.locator("#view-store").is_visible())
+        self.assertFalse(self.errors)
+
     def test_first_failure_and_login_precedence(self):
         self.responses["apps"] = {}
         self.open()
