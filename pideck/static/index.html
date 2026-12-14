@@ -626,6 +626,7 @@
           </div>
         </div>
 
+        <p id="refreshSummary" class="section-sub" style="margin:8px 0 14px">本体の情報を取得中…</p>
         <div class="section-head">
           <div>
             <h3 class="section-title">この本体のアプリ</h3>
@@ -954,6 +955,8 @@ const STATE = {
   apps: [],
   audit: null,
   authEnabled: false,
+  refreshedAt: { system: null, catalog: null, apps: null },
+  stale: new Set(),
   cpuHistory: [],
   memHistory: [],
 };
@@ -1267,8 +1270,13 @@ function renderCatalogCard(tpl) {
 
 function renderAppsAndViews() {
   const runningCount = STATE.apps.filter(a => a.status === "running").length;
-  document.getElementById("runningCountBadge").textContent = String(runningCount);
-  document.getElementById("catalogCountBadge").textContent = String(STATE.catalog.length);
+  const appCount = STATE.stale.has("apps") ? "—" : String(runningCount);
+  document.getElementById("runningCountBadge").textContent = appCount;
+  document.getElementById("catalogCountBadge").textContent = STATE.stale.has("catalog") ? "—" : String(STATE.catalog.length);
+  const stamp = STATE.refreshedAt.system;
+  const device = stamp ? `本体 ${stamp}${STATE.stale.has("system") ? "（前回値）" : " 更新"}` : "本体 未取得";
+  const apps = STATE.stale.has("apps") ? "稼働数 未確認" : `稼働中 ${runningCount} 件`;
+  document.getElementById("refreshSummary").textContent = `${device} ／ ${apps}`;
 
   const webRunning = STATE.apps.filter(a => a.category === "web" && a.status === "running").length;
   const vpnRunning = STATE.apps.filter(a => a.category === "vpn" && a.status === "running").length;
@@ -1276,11 +1284,11 @@ function renderAppsAndViews() {
   document.getElementById("ccGrid").innerHTML = `
     <button class="cc-tile" data-action="nav" data-view="web">
       <div class="cc-icon" style="background:linear-gradient(145deg,#34C759,#30B0C7);">${iconSvg("globe")}</div>
-      <div><div class="cc-label">Webサーバー</div><div class="cc-val">${webRunning} 件が稼働中</div></div>
+      <div><div class="cc-label">Webサーバー</div><div class="cc-val">${STATE.stale.has("apps") ? "稼働数 未確認" : webRunning + " 件が稼働中"}</div></div>
     </button>
     <button class="cc-tile" data-action="nav" data-view="vpn">
       <div class="cc-icon" style="background:linear-gradient(145deg,#5856D6,#AF52DE);">${iconSvg("network")}</div>
-      <div><div class="cc-label">VPN・Tailscale</div><div class="cc-val">${tsConnected || vpnRunning ? "暗号化接続オンライン" : "未設定（タップして設定）"}</div></div>
+      <div><div class="cc-label">VPN・Tailscale</div><div class="cc-val">${STATE.stale.has("apps") || STATE.stale.has("system") ? "接続状態 未確認" : tsConnected || vpnRunning ? "暗号化接続オンライン" : "未設定（タップして設定）"}</div></div>
     </button>
     <button class="cc-tile" data-action="nav" data-view="sdcard">
       <div class="cc-icon" style="background:linear-gradient(145deg,#007AFF,#30B0C7);">${iconSvg("shield-check")}</div>
@@ -1334,6 +1342,12 @@ function renderAppsAndViews() {
         </div>
       </div>`;
   }).join("") : `<div class="settings-row"><div class="settings-hint">コンテナはまだ登録されていません。</div></div>`;
+  // Never suggest an empty installation when the first app request failed.
+  if (!STATE.refreshedAt.apps && STATE.stale.has("apps")) {
+    for (const id of ["homeAppsGrid", "webAppsGrid", "containersList"]) {
+      document.getElementById(id).textContent = "アプリ一覧を取得できませんでした。";
+    }
+  }
 }
 
 function renderSecurityAudit() {
@@ -2266,21 +2280,49 @@ async function refreshAll(notify = false) {
   const timer = setTimeout(() => controller.abort(), 8000);
   const options = { signal: controller.signal };
   try {
-    const [sys, cat, apps] = await Promise.all([
-      apiFetch("/api/system", options),
-      apiFetch("/api/catalog", options),
-      apiFetch("/api/apps", options),
-    ]);
-    STATE.system = sys;
-    STATE.catalog = cat.items || [];
-    STATE.apps = apps.items || [];
-    renderSystem();
+    // Isolate endpoint failures, but let a 401 immediately interrupt the whole refresh.
+    const labels = { system: "本体の情報", catalog: "カタログ", apps: "アプリ一覧" };
+    const results = await Promise.all(Object.keys(labels).map(async key => {
+      try {
+        const data = await apiFetch("/api/" + key, options);
+        const valid = key === "system"
+          ? data?.metrics?.memory && data.metrics.disk && data.server && typeof data.runtime?.engine === "string"
+          : Array.isArray(data?.items) && data.items.every(item =>
+              typeof item?.name === "string" && (key !== "apps" || typeof item.image === "string"));
+        if (!valid) return { key };
+        return { key, value: key === "system" ? data : data.items,
+                 time: new Date().toLocaleTimeString("ja-JP", { hour12: false }) };
+      } catch (err) {
+        if (err.message === "認証が必要です") throw err;
+        return { key };
+      }
+    }));
+    STATE.stale.clear();
+    for (const { key, value, time } of results) {
+      if (value === undefined) {
+        STATE.stale.add(key);
+      } else {
+        STATE[key] = value;
+        STATE.refreshedAt[key] = time;
+      }
+    }
+    if (!STATE.stale.has("system")) renderSystem();
+    else indicator.textContent = "本体の情報を再取得中";
     renderAppsAndViews();
-    notice.classList.add("hidden");
+    if (STATE.stale.size === results.length) throw new Error("本体との通信が途切れました。");
+    notice.classList.toggle("hidden", !STATE.stale.size);
+    if (STATE.stale.size) {
+      const failed = [...STATE.stale].map(key => {
+        const last = STATE.refreshedAt[key];
+        return labels[key] + (last ? `（${last} の前回値）` : "（未取得）");
+      });
+      document.getElementById("connectionMessage").textContent = failed.join("、") + "を再取得中です。";
+      if (notify) showToast("一部の情報を更新できませんでした", "error");
+    }
     if (STATE.view === "vpn") loadTailscaleStatus();
     if (STATE.view === "security") await loadSecurityAudit(false);
     if (STATE.view === "settings") await loadInitialApps();
-    if (notify) showToast("最新状態に更新しました", "info");
+    if (notify && !STATE.stale.size) showToast("最新状態に更新しました", "info");
   } catch (err) {
     controller.abort();
     if (err.message === "認証が必要です") {
