@@ -173,7 +173,6 @@
     .topbar { padding: 12px 14px; gap: 8px; }
     .page-title { font-size: 17px; overflow: hidden; text-overflow: ellipsis; }
     .topbar-actions { gap: 6px; flex-shrink: 0; }
-    .spotlight-trigger { display: none; }
     .topbar-refresh-btn { display: none; }
     .topbar-add-btn { padding: 7px 11px; font-size: 12.5px; }
   }
@@ -480,11 +479,41 @@
     .menu-btn { display: grid; }
     .topbar { padding: 14px 16px; }
     .content { padding: 18px 16px 40px; }
-    .spotlight-trigger { min-width: auto; }
-    .spotlight-trigger span:first-child { display: none; }
+    .topbar-actions .spotlight-trigger { min-width: 40px; min-height: 40px; padding: 8px; justify-content: center; }
+    .spotlight-trigger span { display: none; }
+    .spotlight-trigger .search-icon { display: block; }
     .toast-stack { left: 16px; right: 16px; max-width: none; }
   }
-  @media (max-width: 480px) { .metrics-grid { grid-template-columns: 1fr; } }
+  /* Keep the overview ahead of the app list, even on a small phone. */
+  .host-info, .metric-card > div:last-child { min-width: 0; overflow-wrap: anywhere; }
+  .host-banner { padding: 14px 18px; margin-bottom: 12px; gap: 10px; }
+  .host-banner .host-info { flex: 1 1 180px; }
+  .host-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .home-publish { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .home-publish .btn { min-height: 40px; }
+  .host-details { margin-top: 12px; padding: 0 16px; }
+  .host-details summary { padding: 13px 0; cursor: pointer; font-size: 14px; font-weight: 600; }
+  .host-details .meta-chip, #homeLanCopy { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  #homeLanCopy { margin-top: 10px; }
+  .host-details .spark-card { margin: 12px 0 16px; padding: 0; }
+  .metric-value, #refreshSummary { font-variant-numeric: tabular-nums; }
+  @media (max-width: 1220px) {
+    .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .metric-card { padding: 12px; gap: 10px; }
+  }
+  @media (max-width: 540px) {
+    .host-banner { padding: 12px 14px; }
+    .host-info h2 { font-size: 16px; }
+    .metric-card { padding: 11px 9px; gap: 7px; }
+    .metric-card .metric-value { font-size: 16px; }
+    .metric-card .metric-sub { font-size: 11px; }
+    .ring-wrap, .ring-wrap svg { width: 44px; height: 44px; }
+    .ring-label { font-size: 10px; }
+    .apps-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 359px) {
+    .metric-card { flex-direction: column; align-items: flex-start; }
+  }
 
   .zip-dropzone {
     border: 2px dashed var(--border-strong);
@@ -553,12 +582,12 @@
     <button class="nav-item" data-view="store" data-action="nav">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
       アプリストア
-      <span class="nav-badge" id="catalogCountBadge">9</span>
+      <span class="nav-badge" id="catalogCountBadge">—</span>
     </button>
     <button class="nav-item" data-view="containers" data-action="nav">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
       コンテナ管理
-      <span class="nav-badge" id="runningCountBadge">0</span>
+      <span class="nav-badge" id="runningCountBadge">—</span>
     </button>
 
     <div class="nav-group-label">システム</div>
@@ -592,7 +621,8 @@
         <h1 class="page-title" id="pageTitle">ホーム</h1>
       </div>
       <div class="topbar-actions">
-        <button class="spotlight-trigger" data-action="open-spotlight" title="クイック検索 (⌘K / Ctrl+K)">
+        <button class="spotlight-trigger" data-action="open-spotlight" aria-label="クイック検索" title="クイック検索 (⌘K / Ctrl+K)">
+          <svg class="search-icon" display="none" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
           <span>検索...</span>
           <span class="kbd">⌘K</span>
         </button>
@@ -617,13 +647,29 @@
         <div class="host-banner">
           <div class="host-info">
             <h2 id="hostModel">本体を確認中…</h2>
-            <div class="host-meta" id="hostMeta"></div>
-            <button type="button" class="btn btn-soft btn-sm hidden" id="homeLanCopy" data-action="copy-lan-url" style="margin-top:8px"></button>
+            <p id="refreshSummary" class="section-sub">本体の情報を取得中…</p>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <div class="host-actions">
             <button class="btn btn-primary btn-sm" data-action="nav" data-view="store">アプリを追加</button>
             <button class="btn btn-sm" data-action="nav" data-view="security">安全性チェック</button>
           </div>
+        </div>
+        <div class="metrics-grid" id="metricsGrid"></div>
+        <details class="card host-details" id="hostDetails">
+          <summary>接続情報と負荷の推移</summary>
+          <div class="host-meta" id="hostMeta"></div>
+          <button type="button" class="btn btn-soft btn-sm hidden" id="homeLanCopy" data-action="copy-lan-url"></button>
+          <div class="spark-card">
+            <div>
+              <div class="metric-title">CPU・メモリの推移</div>
+              <div class="metric-sub" id="sparkSummary">負荷の情報を取得中…</div>
+            </div>
+            <svg class="spark-svg" id="sparkSvg" viewBox="0 0 300 54" preserveAspectRatio="none" aria-hidden="true"></svg>
+          </div>
+        </details>
+        <div class="home-publish">
+          <button class="btn btn-sm" data-action="compose-page">Web ページを作る</button>
+          <button class="btn btn-sm" data-action="trigger-zip-deploy">ZIP からサイトを公開</button>
         </div>
 
         <div class="section-head">
@@ -636,16 +682,6 @@
         <div class="apps-grid" id="homeAppsGrid"></div>
 
         <div class="cc-grid" id="ccGrid"></div>
-        <div class="metrics-grid" id="metricsGrid"></div>
-
-        <div class="card spark-card">
-          <div>
-            <div class="metric-title">リアルタイム負荷推移（CPU / メモリ）</div>
-            <div class="metric-sub" id="sparkSummary">直近のCPU・メモリ推移を表示しています</div>
-          </div>
-          <svg class="spark-svg" id="sparkSvg" viewBox="0 0 300 54" preserveAspectRatio="none"></svg>
-        </div>
-
       </section>
 
       <!-- WEB SERVERS -->
@@ -954,6 +990,8 @@ const STATE = {
   apps: [],
   audit: null,
   authEnabled: false,
+  refreshedAt: { system: null, catalog: null, apps: null },
+  stale: new Set(),
   cpuHistory: [],
   memHistory: [],
 };
@@ -1008,7 +1046,12 @@ async function apiFetch(path, options = {}) {
     headers: { "Content-Type": "application/json", ...(options.headers || {}), ...(token ? { Authorization: "Bearer " + token } : {}) },
   });
   const data = await resp.json().catch(() => ({}));
+  // Superseded requests must not replace a newer dashboard or lock a new session.
+  if (options.signal?.aborted || token !== sessionStorage.getItem("pideck-session")) {
+    throw new DOMException("更新を取り消しました", "AbortError");
+  }
   if (resp.status === 401) {
+    resetDashboardForLogin();
     document.getElementById("initialSetupHint").classList.toggle("hidden", !data.setup_required);
     document.getElementById("loginBackdrop").classList.add("open");
     document.getElementById("loginPassword")?.focus();
@@ -1059,12 +1102,17 @@ function renderSparkline() {
     const y = 50 - (Math.max(0, Math.min(100, v)) / 100) * 44;
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   }).join(" ");
+  const firstDot = (values, color) => values.length === 1
+    ? `<circle cx="3" cy="${50 - Math.max(0, Math.min(100, values[0])) * .44}" r="2.5" fill="${color}" />`
+    : "";
   document.getElementById("sparkSvg").innerHTML = `
+    ${firstDot(STATE.cpuHistory, "var(--blue)")}
+    ${firstDot(STATE.memHistory, "var(--indigo)")}
     <polyline fill="none" stroke="var(--indigo)" stroke-width="2" stroke-dasharray="4 3" opacity="0.65" points="${toPoints(STATE.memHistory)}" />
     <polyline fill="none" stroke="var(--blue)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" points="${toPoints(STATE.cpuHistory)}" />
   `;
-  const lastCpu = STATE.cpuHistory[STATE.cpuHistory.length - 1];
-  const lastMem = STATE.memHistory[STATE.memHistory.length - 1];
+  const lastCpu = STATE.system.metrics.cpu_percent;
+  const lastMem = STATE.system.metrics.memory.percent;
   document.getElementById("sparkSummary").textContent = `青線: CPU ${lastCpu == null ? "取得不可" : lastCpu + "%"} ／ 破線: メモリ ${lastMem == null ? "取得不可" : lastMem + "%"}`;
 }
 
@@ -1107,6 +1155,7 @@ function renderSystem() {
   pillDot.className = rt.engine === "unavailable" ? "dot stopped" : "dot";
   pillText.textContent = rt.engine === "unavailable" ? "Docker / Podman を確認してください" : `稼働中: ${rt.engine.toUpperCase()}`;
 
+  const capacity = item => item.total_gb == null ? "" : "合計 " + item.total_gb + " GB";
   const tempVal = m.temperature_c != null ? m.temperature_c : 0;
   const tempPct = Math.min(100, (tempVal / 85) * 100);
   const tempColor = tempVal >= 70 ? "var(--red)" : tempVal >= 58 ? "var(--orange)" : "var(--green)";
@@ -1118,7 +1167,7 @@ function renderSystem() {
     </div>
     <div class="card metric-card">
       ${ringSvg(m.memory.percent, "var(--indigo)", m.memory.percent == null ? "--" : `${Math.round(m.memory.percent)}%`)}
-      <div><div class="metric-title">メモリ</div><div class="metric-value">${m.memory.used_gb == null ? "取得不可" : m.memory.used_gb + " GB"}</div><div class="metric-sub">合計 ${m.memory.total_gb == null ? "取得不可" : m.memory.total_gb + " GB"}</div></div>
+      <div><div class="metric-title">メモリ</div><div class="metric-value">${m.memory.used_gb == null ? "取得不可" : m.memory.used_gb + " GB"}</div><div class="metric-sub">${capacity(m.memory)}</div></div>
     </div>
     <div class="card metric-card">
       ${ringSvg(tempPct, tempColor, m.temperature_c != null ? `${Math.round(tempVal)}°` : "--")}
@@ -1126,7 +1175,7 @@ function renderSystem() {
     </div>
     <div class="card metric-card">
       ${ringSvg(m.disk.percent, "var(--teal)", m.disk.percent == null ? "--" : `${Math.round(m.disk.percent)}%`)}
-      <div><div class="metric-title">ストレージ</div><div class="metric-value">${m.disk.used_gb == null ? "取得不可" : m.disk.used_gb + " GB"}</div><div class="metric-sub">合計 ${m.disk.total_gb == null ? "取得不可" : m.disk.total_gb + " GB"}</div></div>
+      <div><div class="metric-title">ストレージ</div><div class="metric-value">${m.disk.used_gb == null ? "取得不可" : m.disk.used_gb + " GB"}</div><div class="metric-sub">${capacity(m.disk)}</div></div>
     </div>
   `;
 
@@ -1193,10 +1242,14 @@ function fallbackCopy(txt) {
   return ok;
 }
 
+const APP_STATUS = {
+  running: "稼働中", restarting: "再起動中", paused: "一時停止中", stopping: "停止中",
+  stopped: "停止中", exited: "停止中", created: "作成済み", removing: "削除中",
+  configured: "構成済み", initialized: "初期化済み", missing: "本体にコンテナがありません", dead: "異常終了",
+};
+function knownStatus(status) { return Object.prototype.hasOwnProperty.call(APP_STATUS, status); }
 function appStatusLabel(status) {
-  const labels = { running: "稼働中", restarting: "再起動中", paused: "一時停止中",
-                   missing: "本体にコンテナがありません", unknown: "状態を取得できません", dead: "異常終了" };
-  return labels[status] || "停止中";
+  return knownStatus(status) ? APP_STATUS[status] : "状態を取得できません";
 }
 
 function renderAppCard(app) {
@@ -1265,22 +1318,41 @@ function renderCatalogCard(tpl) {
     </div>`;
 }
 
-function renderAppsAndViews() {
-  const runningCount = STATE.apps.filter(a => a.status === "running").length;
-  document.getElementById("runningCountBadge").textContent = String(runningCount);
-  document.getElementById("catalogCountBadge").textContent = String(STATE.catalog.length);
+function runningSummary(items) {
+  if (refreshing?.pending.has("apps")) return { badge: "—", text: "稼働数 確認中" };
+  if (!STATE.refreshedAt.apps || STATE.stale.has("apps")) return { badge: "—", text: "稼働数 未確認" };
+  const running = items.filter(a => a.status === "running").length;
+  const unknown = items.filter(a => !knownStatus(a.status)).length;
+  if (!unknown) return { badge: String(running), text: `稼働中 ${running} 件` };
+  return running
+    ? { badge: `${running}+`, text: `稼働中 ${running} 件・未確認 ${unknown} 件` }
+    : { badge: "—", text: `稼働数 未確認（${unknown} 件）` };
+}
 
-  const webRunning = STATE.apps.filter(a => a.category === "web" && a.status === "running").length;
-  const vpnRunning = STATE.apps.filter(a => a.category === "vpn" && a.status === "running").length;
-  const tsConnected = STATE.system && STATE.system.metrics && STATE.system.metrics.tailscale_host && STATE.system.metrics.tailscale_host.connected;
+function renderOverview() {
+  const apps = runningSummary(STATE.apps);
+  document.getElementById("runningCountBadge").textContent = apps.badge;
+  document.getElementById("catalogCountBadge").textContent = !STATE.refreshedAt.catalog || STATE.stale.has("catalog") ? "—" : String(STATE.catalog.length);
+  const stamp = STATE.refreshedAt.system;
+  const device = stamp ? `最終更新 ${stamp}${STATE.stale.has("system") ? "（前回値）" : ""}` : "本体 未取得";
+  document.getElementById("refreshSummary").textContent = `${device} ／ ${apps.text}`;
+
+  const web = runningSummary(STATE.apps.filter(a => a.category === "web"));
+  const vpn = STATE.apps.filter(a => a.category === "vpn");
+  const waiting = key => refreshing?.pending.has(key) || !STATE.refreshedAt[key] || STATE.stale.has(key);
+  const vpnText = waiting("system") ? "接続状態 未確認"
+    : STATE.system.metrics.tailscale_host?.connected ? "ホスト版 Tailscale 接続中"
+    : waiting("apps") || vpn.some(a => !knownStatus(a.status)) ? "接続状態 未確認"
+    : vpn.some(a => a.status === "running") ? "VPNアプリ稼働中（接続は未確認）"
+    : vpn.length ? "VPNアプリ停止中" : "未接続（タップして設定）";
   document.getElementById("ccGrid").innerHTML = `
     <button class="cc-tile" data-action="nav" data-view="web">
       <div class="cc-icon" style="background:linear-gradient(145deg,#34C759,#30B0C7);">${iconSvg("globe")}</div>
-      <div><div class="cc-label">Webサーバー</div><div class="cc-val">${webRunning} 件が稼働中</div></div>
+      <div><div class="cc-label">Webサーバー</div><div class="cc-val">${web.text}</div></div>
     </button>
     <button class="cc-tile" data-action="nav" data-view="vpn">
       <div class="cc-icon" style="background:linear-gradient(145deg,#5856D6,#AF52DE);">${iconSvg("network")}</div>
-      <div><div class="cc-label">VPN・Tailscale</div><div class="cc-val">${tsConnected || vpnRunning ? "暗号化接続オンライン" : "未設定（タップして設定）"}</div></div>
+      <div><div class="cc-label">VPN・Tailscale</div><div class="cc-val">${vpnText}</div></div>
     </button>
     <button class="cc-tile" data-action="nav" data-view="sdcard">
       <div class="cc-icon" style="background:linear-gradient(145deg,#007AFF,#30B0C7);">${iconSvg("shield-check")}</div>
@@ -1288,6 +1360,10 @@ function renderAppsAndViews() {
     </button>
   `;
 
+}
+
+function renderAppsAndViews() {
+  renderOverview();
   document.getElementById("homeAppsGrid").innerHTML = STATE.apps.length
     ? STATE.apps.map(renderAppCard).join("")
     : !STATE.system ? "" : STATE.system.runtime.engine === "unavailable"
@@ -1334,6 +1410,12 @@ function renderAppsAndViews() {
         </div>
       </div>`;
   }).join("") : `<div class="settings-row"><div class="settings-hint">コンテナはまだ登録されていません。</div></div>`;
+  // Never suggest an empty installation when the first app request failed.
+  if (!STATE.refreshedAt.apps) {
+    for (const id of ["homeAppsGrid", "webAppsGrid", "containersList"]) {
+      document.getElementById(id).textContent = STATE.stale.has("apps") ? "アプリ一覧を取得できませんでした。" : "アプリ一覧を確認中…";
+    }
+  }
 }
 
 function renderSecurityAudit() {
@@ -1389,9 +1471,7 @@ function switchView(view) {
   document.getElementById(`view-${view}`).classList.remove("hidden");
   document.querySelectorAll(".nav-item, .dock-btn").forEach(b => b.classList.toggle("active", b.dataset.view === view));
   toggleDrawer(false);
-  if (view === "security") loadSecurityAudit(false);
-  if (view === "vpn") loadTailscaleStatus();
-  if (view === "settings") loadInitialApps();
+  refreshPanel();
 }
 
 function toggleDrawer(open) {
@@ -1432,7 +1512,7 @@ function openSpotlight() {
       }
     });
     STATE.catalog.forEach(c => {
-      if (!q || c.name.toLowerCase().includes(q) || c.tagline.toLowerCase().includes(q) || c.category_label.toLowerCase().includes(q)) {
+      if (!q || [c.name, c.tagline, c.category_label].some(value => String(value ?? "").toLowerCase().includes(q))) {
         rows.push(`<button class="spotlight-item" data-action="open-install" data-tpl="${escapeHtml(c.id)}"><span><strong>${escapeHtml(c.name)}</strong> — ${escapeHtml(c.tagline)}</span><span class="badge badge-blue">ストア</span></button>`);
       }
     });
@@ -2156,23 +2236,24 @@ function openDataBackup() {
   `);
 }
 
-async function loadInitialApps() {
-  const results = document.getElementById("initialAppResults");
-  try {
-    const data = await apiFetch("/api/setup/apps");
-    results.innerHTML = data.items.map(item => {
-      const installed = STATE.apps.some(app => app.name === item.id);
-      const failed = item.status === "failed" && !installed;
-      const label = STATE.catalog.find(t => t.id === item.id)?.name || item.id;
-      return `<div class="settings-row" style="flex-wrap:wrap">
-        <div><div class="settings-label">${escapeHtml(label)}</div>
-        <div class="settings-hint">${installed ? "導入済み" : failed ? escapeHtml(item.detail) : "現在は登録されていません"}</div></div>
-        ${failed ? `<button class="btn btn-soft btn-sm" data-action="retry-initial-app" data-app="${escapeHtml(item.id)}">再試行</button>` : ""}
-      </div>`;
-    }).join("") || '<div class="settings-row">初期導入の記録はありません。</div>';
-  } catch (err) {
-    results.textContent = err.message;
-  }
+let initialApps = null;
+
+function renderInitialApps() {
+  if (!initialApps || STATE.view !== "settings") return;
+  const pending = refreshing?.pending.has("apps");
+  const unavailable = STATE.stale.has("apps") || !STATE.refreshedAt.apps;
+  document.getElementById("initialAppResults").innerHTML = initialApps.map(item => {
+    const installed = STATE.apps.some(app => app.name === item.id);
+    const failed = item.status === "failed" && !installed && !pending && !unavailable;
+    const label = STATE.catalog.find(t => t.id === item.id)?.name || item.id;
+    const status = pending ? "導入状況を確認中…" : unavailable ? "導入状況を確認できません"
+      : installed ? "導入済み" : failed ? item.detail : "現在は登録されていません";
+    return `<div class="settings-row" style="flex-wrap:wrap">
+      <div><div class="settings-label">${escapeHtml(label)}</div>
+      <div class="settings-hint">${escapeHtml(status)}</div></div>
+      ${failed ? `<button class="btn btn-soft btn-sm" data-action="retry-initial-app" data-app="${escapeHtml(item.id)}">再試行</button>` : ""}
+    </div>`;
+  }).join("") || '<div class="settings-row">初期導入の記録はありません。</div>';
 }
 
 async function retryInitialApp(button) {
@@ -2183,8 +2264,8 @@ async function retryInitialApp(button) {
     await refreshAll(false);
   } catch (err) {
     showToast(err.message, "error");
+    if (STATE.view === "settings") await refreshPanel();
   } finally {
-    await loadInitialApps();
     button.disabled = false;
   }
 }
@@ -2215,92 +2296,165 @@ async function checkReadiness(button) {
   }
 }
 
-let checkingTailscale = false;
-
-async function loadTailscaleStatus() {
+function renderTailscaleStatus(data) {
   const panel = document.getElementById("tailscaleStatus");
-  if (checkingTailscale) return;
-  checkingTailscale = true;
-  try {
-    const data = await apiFetch("/api/tailscale/status");
-    const labels = { Running: "接続中", NeedsLogin: "未ログイン", NeedsMachineAuth: "端末の承認待ち",
-                     Starting: "接続中…", Stopped: "停止中", NoState: "起動中",
-                     unavailable: "状態を取得できません。起動状態とログを確認してください。" };
-    panel.innerHTML = data.items.map(item => `<div class="settings-row" style="flex-wrap:wrap">
-      <div><div class="settings-label">${escapeHtml(item.node_name || item.display_name)}</div>
-      <div class="settings-hint">${labels[item.state] || "接続状態を取得できません"} ${escapeHtml((item.ips || []).join(" / "))}</div>
-      ${item.exit_requested && item.state === "Running" ? `<div class="settings-hint">${item.exit_available ? "Exit Node を提供中" : "Exit Node の承認を確認してください"}</div>` : ""}
-      </div>
-      ${item.auth_url ? `<a class="btn btn-primary btn-sm" href="${escapeHtml(item.auth_url)}" target="_blank" rel="noopener noreferrer">Tailscale にログイン</a>` : ""}
-      ${item.exit_requested || item.state === "NeedsMachineAuth" ? '<a class="btn btn-soft btn-sm" href="https://console.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Tailscale 管理画面</a>' : ""}
-    </div>`).join("") || '<div class="settings-row">アプリストアから Tailscale を導入できます。</div>';
-  } catch (err) {
-    panel.textContent = err.message;
-  } finally {
-    checkingTailscale = false;
-  }
+  const labels = { Running: "接続中", NeedsLogin: "未ログイン", NeedsMachineAuth: "端末の承認待ち",
+                   Starting: "接続中…", Stopped: "停止中", NoState: "起動中",
+                   unavailable: "状態を取得できません。起動状態とログを確認してください。" };
+  panel.innerHTML = data.items.map(item => `<div class="settings-row" style="flex-wrap:wrap">
+    <div><div class="settings-label">${escapeHtml(item.node_name || item.display_name)}</div>
+    <div class="settings-hint">${labels[item.state] || "接続状態を取得できません"} ${escapeHtml((item.ips || []).join(" / "))}</div>
+    ${item.exit_requested && item.state === "Running" ? `<div class="settings-hint">${item.exit_available ? "Exit Node を提供中" : "Exit Node の承認を確認してください"}</div>` : ""}
+    </div>
+    ${item.auth_url ? `<a class="btn btn-primary btn-sm" href="${escapeHtml(item.auth_url)}" target="_blank" rel="noopener noreferrer">Tailscale にログイン</a>` : ""}
+    ${item.exit_requested || item.state === "NeedsMachineAuth" ? '<a class="btn btn-soft btn-sm" href="https://console.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Tailscale 管理画面</a>' : ""}
+  </div>`).join("") || '<div class="settings-row">アプリストアから Tailscale を導入できます。</div>';
 }
 
-async function loadSecurityAudit(notify = false) {
-  try {
-    STATE.audit = await apiFetch("/api/security/audit");
-    renderSecurityAudit();
-    if (notify) showToast("安全性スキャンが完了しました", "success");
-  } catch (err) { showToast(err.message, "error"); }
+// Navigation, explicit panel retries and dashboard updates share one latest-wins
+// request for the visible panel, with a deadline independent of the main batch.
+let panelController = null;
+const PANEL_ENDPOINTS = {
+  vpn: ["/api/tailscale/status", "tailscaleStatus"],
+  security: ["/api/security/audit", "securitySummaryCard"],
+  settings: ["/api/setup/apps", "initialAppResults"],
+};
+
+function cancelPanel() {
+  panelController?.abort();
+  panelController = null;
+  initialApps = null;
 }
 
-let refreshing = false;
-let refreshQueued = false;
-let refreshQueuedNotify = false;
-
-async function refreshAll(notify = false) {
-  if (refreshing) {
-    refreshQueued = true;
-    refreshQueuedNotify = refreshQueuedNotify || notify;
-    return;
-  }
-  refreshing = true;
-  const notice = document.getElementById("connectionNotice");
-  const indicator = document.getElementById("engineStatusText");
+async function refreshPanel(notify = false) {
+  cancelPanel();
+  const view = STATE.view;
+  const endpoint = PANEL_ENDPOINTS[view];
+  if (!endpoint || document.getElementById("loginBackdrop").classList.contains("open")) return true;
+  const [path, target] = endpoint;
   const controller = new AbortController();
+  panelController = controller;
   const timer = setTimeout(() => controller.abort(), 8000);
-  const options = { signal: controller.signal };
   try {
-    const [sys, cat, apps] = await Promise.all([
-      apiFetch("/api/system", options),
-      apiFetch("/api/catalog", options),
-      apiFetch("/api/apps", options),
-    ]);
-    STATE.system = sys;
-    STATE.catalog = cat.items || [];
-    STATE.apps = apps.items || [];
-    renderSystem();
-    renderAppsAndViews();
-    notice.classList.add("hidden");
-    if (STATE.view === "vpn") loadTailscaleStatus();
-    if (STATE.view === "security") await loadSecurityAudit(false);
-    if (STATE.view === "settings") await loadInitialApps();
-    if (notify) showToast("最新状態に更新しました", "info");
-  } catch (err) {
-    controller.abort();
-    if (err.message === "認証が必要です") {
-      notice.classList.add("hidden");
-      indicator.textContent = "ログインが必要です";
-    } else {
-      notice.classList.remove("hidden");
-      indicator.textContent = "接続を再試行中";
-      document.getElementById("connectionMessage").textContent = "本体との通信が途切れました。ZIP で起動した場合は起動した端末を開いたままにしてください。別の端末では同じ Wi-Fi に接続して「再接続」を押してください。";
-      if (notify) showToast(err.message, "error");
+    const data = await apiFetch(path, { signal: controller.signal });
+    if (controller !== panelController) return false;
+    if (view === "vpn") renderTailscaleStatus(data);
+    if (view === "settings") {
+      if (!Array.isArray(data?.items)) throw new Error("初期導入の記録を取得できません。");
+      initialApps = data.items;
+      renderInitialApps();
     }
+    if (view === "security") {
+      STATE.audit = data;
+      renderSecurityAudit();
+      if (notify) showToast("安全性スキャンが完了しました", "success");
+    }
+    return true;
+  } catch (err) {
+    if (controller !== panelController) return false;
+    initialApps = null;
+    if (view === "security") {
+      STATE.audit = null;
+      document.getElementById("securityChecksList").replaceChildren();
+      document.getElementById("checksumsList").replaceChildren();
+    }
+    document.getElementById(target).textContent = controller.signal.aborted
+      ? "更新がタイムアウトしました。もう一度お試しください。" : "更新できませんでした：" + err.message;
+    return false;
   } finally {
     clearTimeout(timer);
-    refreshing = false;
-    if (refreshQueued) {
-      const queuedNotify = refreshQueuedNotify;
-      refreshQueued = false;
-      refreshQueuedNotify = false;
-      await refreshAll(queuedNotify);
+    if (controller === panelController) panelController = null;
+  }
+}
+
+let refreshing = null;
+
+function resetDashboardForLogin() {
+  cancelPanel();
+  refreshing?.controller.abort();
+  refreshing = null;
+  STATE.system = null;
+  STATE.apps = [];
+  STATE.catalog = [];
+  STATE.audit = null;
+  STATE.refreshedAt = { system: null, catalog: null, apps: null };
+  STATE.stale.clear();
+  STATE.cpuHistory = [];
+  STATE.memHistory = [];
+  document.getElementById("connectionNotice").classList.add("hidden");
+  document.getElementById("engineStatusText").textContent = "ログインが必要です";
+  document.getElementById("engineDot").className = "dot stopped";
+  document.getElementById("hostModel").textContent = "本体を確認中…";
+  for (const id of ["metricsGrid", "hostMeta", "sparkSvg", "sparkSummary", "runtimeSettingsList",
+                    "tailscaleStatus", "initialAppResults", "securitySummaryCard", "securityChecksList", "checksumsList"]) {
+    document.getElementById(id).replaceChildren();
+  }
+  renderAppsAndViews();
+}
+
+async function refreshAll(notify = false) {
+  if (document.getElementById("loginBackdrop").classList.contains("open")) return;
+  // Manual reloads and post-action refreshes supersede the previous batch.
+  refreshing?.controller.abort();
+  const labels = { system: "本体の情報", catalog: "カタログ", apps: "アプリ一覧" };
+  const controller = new AbortController();
+  const cycle = { controller, pending: new Set(Object.keys(labels)) };
+  refreshing = cycle;
+  const notice = document.getElementById("connectionNotice");
+  const indicator = document.getElementById("engineStatusText");
+  const timer = setTimeout(() => controller.abort(), 8000);
+  const options = { signal: controller.signal };
+  const panelRefresh = refreshPanel();
+  try {
+    // Commit each successful result immediately, without waiting for its siblings.
+    await Promise.all(Object.keys(labels).map(async key => {
+      // A 401 or a newer refresh invalidates this cycle, not just one result.
+      const data = await apiFetch("/api/" + key, options).catch(() => null);
+      if (refreshing !== cycle) return;
+      cycle.pending.delete(key);
+      const valid = key === "system"
+        ? data?.metrics?.memory && data.metrics.disk && data.server && typeof data.runtime?.engine === "string"
+        : Array.isArray(data?.items) && data.items.every(item =>
+            typeof item?.name === "string" && (key !== "apps" || typeof item.image === "string"));
+      if (!valid) {
+        STATE.stale.add(key);
+        if (key === "system") indicator.textContent = "本体の情報を再取得中";
+      } else {
+        STATE.stale.delete(key);
+        STATE[key] = key === "system" ? data : data.items;
+        STATE.refreshedAt[key] = new Date().toLocaleTimeString("ja-JP", { hour12: false });
+        if (key === "system") renderSystem();
+      }
+      if (key === "apps" || key === "catalog") renderInitialApps();
+      if (key === "system" && STATE.apps.length) renderOverview();
+      else renderAppsAndViews();
+    }));
+    if (refreshing !== cycle) return;
+    if (STATE.stale.size === Object.keys(labels).length) throw new Error("本体との通信が途切れました。");
+    notice.classList.toggle("hidden", !STATE.stale.size);
+    if (STATE.stale.size) {
+      const failed = [...STATE.stale].map(key => {
+        const last = STATE.refreshedAt[key];
+        return labels[key] + (last ? `（${last} の前回値）` : "（未取得）");
+      });
+      document.getElementById("connectionMessage").textContent = failed.join("、") + "を再取得中です。";
+      if (notify) showToast("一部の情報を更新できませんでした", "error");
     }
+    const panelReady = await panelRefresh;
+    if (refreshing === cycle && notify && !STATE.stale.size && panelReady) {
+      const incomplete = STATE.apps.some(a => !knownStatus(a.status));
+      showToast(incomplete ? "一部のアプリの稼働状態は未確認です" : "最新状態に更新しました", "info");
+    }
+  } catch (err) {
+    if (refreshing !== cycle) return;
+    controller.abort();
+    notice.classList.remove("hidden");
+    indicator.textContent = "接続を再試行中";
+    document.getElementById("connectionMessage").textContent = "本体との通信が途切れました。ZIP で起動した場合は起動した端末を開いたままにしてください。別の端末では同じ Wi-Fi に接続して「再接続」を押してください。";
+    if (notify) showToast(err.message, "error");
+  } finally {
+    clearTimeout(timer);
+    if (refreshing === cycle) refreshing = null;
   }
 }
 
@@ -2355,15 +2509,15 @@ document.addEventListener("click", (ev) => {
     document.querySelectorAll("#storeFilter .seg-btn").forEach(b => b.classList.toggle("active", b.dataset.cat === STATE.storeFilter));
     renderAppsAndViews();
   }
-  else if (act === "rescan-security") loadSecurityAudit(true);
+  else if (act === "rescan-security") refreshPanel(true);
   else if (act === "open-auth-config") openAuthConfigModal();
   else if (act === "lock-now") {
-    apiFetch("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {}).finally(() => {
-      sessionStorage.removeItem("pideck-session");
-      document.getElementById("loginBackdrop").classList.add("open");
-      document.getElementById("loginPassword")?.focus();
-      showToast("画面をロックしました", "info");
-    });
+    apiFetch("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});
+    sessionStorage.removeItem("pideck-session");
+    resetDashboardForLogin();
+    document.getElementById("loginBackdrop").classList.add("open");
+    document.getElementById("loginPassword")?.focus();
+    showToast("画面をロックしました", "info");
   }
   else if (act === "copy-lan-url") {
     const url = getLanUrl();
@@ -2388,7 +2542,7 @@ document.addEventListener("click", (ev) => {
   }
   else if (act === "check-readiness") checkReadiness(btn);
   else if (act === "retry-initial-app") retryInitialApp(btn);
-  else if (act === "refresh-tailscale") loadTailscaleStatus();
+  else if (act === "refresh-tailscale") refreshPanel();
   else if (act === "close-modal") closeModal();
 });
 
